@@ -1,0 +1,878 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  Check,
+  Edit3,
+  RotateCcw,
+  Search,
+  X,
+} from "lucide-react";
+import { CHAPTERS, getChapterMeta, getSurahsForJuz, JUZS } from "@/data/quranMetadata";
+import { computeAdaptiveHifzPlan } from "@/lib/hifzPlanner";
+import { getTodayIso, useQuranStore } from "@/store/useQuranStore";
+import type { HifzSlotType, HifzTarget, MemorizationStatus } from "@/types/quran";
+
+type DrawerTab = "daily" | "memorized";
+type OverviewView = "surahs" | "juz";
+type StatusFilter = "all" | "memorized" | "learning";
+
+const SLOT_META: Array<{
+  id: HifzSlotType;
+  title: string;
+  arabic: string;
+  subtitle: string;
+  actionLabel: string;
+}> = [
+  {
+    id: "sabaq",
+    title: "Sabaq",
+    arabic: "سَبَق",
+    subtitle: "Neue Lektion heute",
+    actionLabel: "Im Hifz üben",
+  },
+  {
+    id: "sabqi",
+    title: "Sabqi",
+    arabic: "سَبْقِي",
+    subtitle: "Zuletzt gelerntes wiederholen",
+    actionLabel: "Im Hifz prüfen",
+  },
+  {
+    id: "manzil",
+    title: "Manzil",
+    arabic: "مَنْزِل",
+    subtitle: "7-Tage-Wiederholung",
+    actionLabel: "Im Mushaf lesen",
+  },
+];
+
+export function HifzTrackerDrawer() {
+  const open = useQuranStore((s) => s.hifzDrawerOpen);
+  if (!open) return null;
+  return <HifzTrackerSheet />;
+}
+
+function HifzTrackerSheet() {
+  const setOpen = useQuranStore((s) => s.setHifzDrawerOpen);
+
+  const currentSurah = useQuranStore((s) => s.currentSurah);
+  const currentPage = useQuranStore((s) => s.currentPage);
+  const hifzDirection = useQuranStore((s) => s.hifzDirection);
+  const memorizedSurahs = useQuranStore((s) => s.memorizedSurahs);
+  const recentMemorizedOrder = useQuranStore((s) => s.recentMemorizedOrder);
+  const manualSabaq = useQuranStore((s) => s.manualSabaq);
+  const manualSabqi = useQuranStore((s) => s.manualSabqi);
+  const manualManzil = useQuranStore((s) => s.manualManzil);
+  const dailyHifz = useQuranStore((s) => s.dailyHifz);
+
+  const setHifzDirection = useQuranStore((s) => s.setHifzDirection);
+  const setSurahStatus = useQuranStore((s) => s.setSurahStatus);
+  const cycleSurahStatus = useQuranStore((s) => s.cycleSurahStatus);
+  const markJuzMemorized = useQuranStore((s) => s.markJuzMemorized);
+  const setHifzSlotOverride = useQuranStore((s) => s.setHifzSlotOverride);
+  const toggleDailySlot = useQuranStore((s) => s.toggleDailySlot);
+  const completeAndAdvanceSabaq = useQuranStore((s) => s.completeAndAdvanceSabaq);
+  const navigateTo = useQuranStore((s) => s.navigateTo);
+  const navigateToPage = useQuranStore((s) => s.navigateToPage);
+  const setMode = useQuranStore((s) => s.setMode);
+
+  const [tab, setTab] = useState<DrawerTab>("daily");
+  const [overviewView, setOverviewView] = useState<OverviewView>("surahs");
+  const [filter, setFilter] = useState<StatusFilter>("all");
+  const [surahSearch, setSurahSearch] = useState("");
+  const [editingSlot, setEditingSlot] = useState<HifzSlotType | null>(null);
+  const [draftTarget, setDraftTarget] = useState<HifzTarget | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement>(null);
+
+  // Lock background page scroll while sheet is open (essential on mobile phones)
+  useEffect(() => {
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, []);
+
+  // Reset sheet scroll position when switching between 3er Plan and Auswendig tabs
+  useEffect(() => {
+    if (scrollBodyRef.current) {
+      scrollBodyRef.current.scrollTop = 0;
+    }
+  }, [tab]);
+
+  const plan = useMemo(
+    () =>
+      computeAdaptiveHifzPlan({
+        memorizedSurahs,
+        recentMemorizedOrder,
+        direction: hifzDirection,
+        manualSabaq,
+        manualSabqi,
+        manualManzil,
+      }),
+    [
+      memorizedSurahs,
+      recentMemorizedOrder,
+      hifzDirection,
+      manualSabaq,
+      manualSabqi,
+      manualManzil,
+    ]
+  );
+
+  const today = getTodayIso();
+  const todayState =
+    dailyHifz.date === today
+      ? dailyHifz
+      : { date: today, sabaqDone: false, sabqiDone: false, manzilDone: false };
+
+  const completedToday =
+    (todayState.sabaqDone ? 1 : 0) +
+    (todayState.sabqiDone ? 1 : 0) +
+    (todayState.manzilDone ? 1 : 0);
+
+  const filteredChapters = useMemo(() => {
+    const q = surahSearch.trim().toLowerCase();
+    return CHAPTERS.filter((ch) => {
+      const st = memorizedSurahs[ch.id] ?? "none";
+      if (filter === "memorized" && st !== "memorized") return false;
+      if (filter === "learning" && st !== "learning") return false;
+      if (!q) return true;
+      return (
+        String(ch.id) === q ||
+        ch.nameSimple.toLowerCase().includes(q) ||
+        ch.translatedName.toLowerCase().includes(q) ||
+        ch.nameArabic.includes(surahSearch.trim())
+      );
+    });
+  }, [filter, memorizedSurahs, surahSearch]);
+
+  const juzStats = useMemo(() => {
+    return JUZS.map((j) => {
+      const surahIds = getSurahsForJuz(j.juzNumber);
+      const done = surahIds.filter((id) => memorizedSurahs[id] === "memorized").length;
+      const allMemorized = surahIds.length > 0 && done === surahIds.length;
+      return {
+        juzNumber: j.juzNumber,
+        startSurah: j.startSurah,
+        surahCount: surahIds.length,
+        memorizedCount: done,
+        allMemorized,
+      };
+    });
+  }, [memorizedSurahs]);
+
+  const isSlotDone = (slot: HifzSlotType): boolean =>
+    slot === "sabaq"
+      ? todayState.sabaqDone
+      : slot === "sabqi"
+        ? todayState.sabqiDone
+        : todayState.manzilDone;
+
+  const startEditing = (slot: HifzSlotType) => {
+    if (editingSlot === slot) {
+      setEditingSlot(null);
+      setDraftTarget(null);
+      return;
+    }
+    const existing = plan[slot].target;
+    const ch = getChapterMeta(existing?.surahId ?? currentSurah);
+    setEditingSlot(slot);
+    setDraftTarget(
+      existing
+        ? { ...existing }
+        : {
+            surahId: ch.id,
+            fromAyah: 1,
+            toAyah: Math.min(ch.versesCount, slot === "sabaq" ? 10 : ch.versesCount),
+            page: ch.pages[0],
+          }
+    );
+  };
+
+  const saveEdit = () => {
+    if (!editingSlot || !draftTarget) return;
+    const ch = getChapterMeta(draftTarget.surahId);
+    const fromAyah = Math.max(1, Math.min(ch.versesCount, draftTarget.fromAyah));
+    const toAyah = Math.max(fromAyah, Math.min(ch.versesCount, draftTarget.toAyah));
+    setHifzSlotOverride(editingSlot, {
+      surahId: ch.id,
+      fromAyah,
+      toAyah,
+      page: ch.pages[0],
+    });
+    setEditingSlot(null);
+    setDraftTarget(null);
+  };
+
+  const openSlotInReader = (slot: HifzSlotType, target: HifzTarget) => {
+    if (slot === "manzil") {
+      setMode("read");
+      if (target.page) navigateToPage(target.page);
+      else navigateTo(target.surahId, target.fromAyah);
+    } else {
+      setMode("hifz");
+      navigateTo(target.surahId, target.fromAyah, target.page);
+    }
+    setOpen(false);
+  };
+
+  const handleUseCurrentSurah = (slot: HifzSlotType) => {
+    const ch = getChapterMeta(currentSurah);
+    setHifzSlotOverride(slot, {
+      surahId: ch.id,
+      fromAyah: 1,
+      toAyah: Math.min(ch.versesCount, slot === "sabaq" ? 10 : ch.versesCount),
+      page: currentPage,
+    });
+    setEditingSlot(null);
+    setDraftTarget(null);
+  };
+
+  const statusBadge = (status: MemorizationStatus) => {
+    if (status === "memorized") {
+      return (
+        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[var(--accent)] text-[var(--accent-fg)]">
+          <Check className="h-3.5 w-3.5" />
+        </span>
+      );
+    }
+    if (status === "learning") {
+      return (
+        <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-[var(--accent)]">
+          <span className="h-2 w-2 rounded-full bg-[var(--accent)]" />
+        </span>
+      );
+    }
+    return (
+      <span className="inline-flex h-6 w-6 shrink-0 rounded-full border border-[var(--border-strong)]" />
+    );
+  };
+
+  return (
+    <div
+      id="hifz-drawer-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Sabaq, Sabqi, Manzil & Auswendig-Übersicht"
+      onClick={() => setOpen(false)}
+      className="fixed inset-0 z-50 flex justify-end"
+      style={{
+        backgroundColor: "rgba(0, 0, 0, 0.36)",
+        backdropFilter: "blur(2px)",
+        WebkitBackdropFilter: "blur(2px)",
+      }}
+    >
+      <aside
+        id="hifz-drawer"
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-[100dvh] w-full max-w-full flex-col bg-[var(--bg)] sm:max-w-md sm:border-l sm:border-[var(--border-strong)]"
+        style={{
+          boxShadow: "var(--shadow-lg)",
+          paddingTop: "env(safe-area-inset-top, 0px)",
+        }}
+      >
+        {/* Mobile-safe Header */}
+        <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-5">
+          <div className="min-w-0">
+            <div className="text-[10px] font-medium tracking-[0.12em] uppercase text-[var(--text-subtle)]">
+              Hifz Plan
+            </div>
+            <h2 className="truncate text-base font-semibold tracking-[-0.01em] text-[var(--text)]">
+              Sabaq · Sabqi · Manzil
+            </h2>
+          </div>
+
+          <button
+            id="hifz-drawer-close-btn"
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Hifz-Menü schließen"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+          >
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+
+        {/* 2-Tab Segmented Switcher */}
+        <div className="shrink-0 border-b border-[var(--border)] px-4 py-2.5 sm:px-5">
+          <div
+            className="grid grid-cols-2 rounded-full p-0.5"
+            style={{
+              backgroundColor: "var(--surface)",
+              border: "1px solid var(--border)",
+            }}
+          >
+            <button
+              id="hifz-tab-daily"
+              type="button"
+              onClick={() => setTab("daily")}
+              className="min-h-[36px] rounded-full text-xs font-medium transition-colors"
+              style={{
+                backgroundColor: tab === "daily" ? "var(--accent)" : "transparent",
+                color: tab === "daily" ? "var(--accent-fg)" : "var(--text-muted)",
+              }}
+            >
+              3er Plan ({completedToday}/3)
+            </button>
+            <button
+              id="hifz-tab-memorized"
+              type="button"
+              onClick={() => setTab("memorized")}
+              className="min-h-[36px] rounded-full text-xs font-medium transition-colors"
+              style={{
+                backgroundColor: tab === "memorized" ? "var(--accent)" : "transparent",
+                color: tab === "memorized" ? "var(--accent-fg)" : "var(--text-muted)",
+              }}
+            >
+              Auswendig ({plan.stats.memorizedCount}/114)
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable Sheet Body */}
+        <div
+          ref={scrollBodyRef}
+          className="flex-1 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5"
+          style={{
+            paddingBottom: "calc(1.5rem + env(safe-area-inset-bottom, 0px))",
+          }}
+        >
+          {/* TAB 1: ADAPTIVE 3ER PLAN (SABAQ / SABQI / MANZIL) */}
+          {tab === "daily" && (
+            <div className="space-y-4">
+              {/* Direction + compact progress strip */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="text-xs tabular-nums text-[var(--text-subtle)]">
+                  {plan.stats.memorizedCount}/114 Suren · {plan.stats.pagesCount}/604 S. ({plan.stats.percent}%)
+                </div>
+
+                {/* Hifz Direction Toggle */}
+                <div className="inline-flex rounded-full border border-[var(--border)] p-0.5 text-[11px]">
+                  <button
+                    id="hifz-dir-backward"
+                    type="button"
+                    onClick={() => setHifzDirection("backward")}
+                    className="rounded-full px-2.5 py-1 font-medium transition-colors"
+                    style={{
+                      backgroundColor:
+                        hifzDirection === "backward" ? "var(--surface)" : "transparent",
+                      color:
+                        hifzDirection === "backward" ? "var(--text)" : "var(--text-subtle)",
+                    }}
+                  >
+                    Ab Juz 30
+                  </button>
+                  <button
+                    id="hifz-dir-forward"
+                    type="button"
+                    onClick={() => setHifzDirection("forward")}
+                    className="rounded-full px-2.5 py-1 font-medium transition-colors"
+                    style={{
+                      backgroundColor:
+                        hifzDirection === "forward" ? "var(--surface)" : "transparent",
+                      color:
+                        hifzDirection === "forward" ? "var(--text)" : "var(--text-subtle)",
+                    }}
+                  >
+                    Ab Surah 1
+                  </button>
+                </div>
+              </div>
+
+              {/* 3 Mobile-Optimized Cards */}
+              <div className="space-y-3">
+                {SLOT_META.map((slot) => {
+                  const slotPlan = plan[slot.id];
+                  const done = isSlotDone(slot.id);
+                  const isEditing = editingSlot === slot.id && draftTarget;
+
+                  return (
+                    <section
+                      key={slot.id}
+                      id={`hifz-card-${slot.id}`}
+                      className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4"
+                    >
+                      {/* Top Row: Large Checkbox + Title + Auto/Edit */}
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <button
+                            id={`hifz-check-${slot.id}`}
+                            type="button"
+                            onClick={() => toggleDailySlot(slot.id)}
+                            aria-pressed={done}
+                            aria-label={`${slot.title} als erledigt markieren`}
+                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors"
+                            style={{
+                              borderColor: done ? "var(--accent)" : "var(--border-strong)",
+                              backgroundColor: done ? "var(--accent)" : "transparent",
+                              color: done ? "var(--accent-fg)" : "transparent",
+                            }}
+                          >
+                            <Check className="h-4 w-4" />
+                          </button>
+
+                          <div className="min-w-0">
+                            <div className="flex items-baseline gap-2">
+                              <span
+                                className={`text-sm font-semibold ${
+                                  done
+                                    ? "line-through text-[var(--text-subtle)]"
+                                    : "text-[var(--text)]"
+                                }`}
+                              >
+                                {slot.title}
+                              </span>
+                              <span
+                                className="quran-arabic-compact text-sm text-[var(--text-subtle)]"
+                                lang="ar"
+                              >
+                                {slot.arabic}
+                              </span>
+                            </div>
+                            <p className="truncate text-[11px] text-[var(--text-subtle)]">
+                              {slot.subtitle}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 items-center gap-1">
+                          {!slotPlan.isAuto && (
+                            <button
+                              type="button"
+                              onClick={() => setHifzSlotOverride(slot.id, null)}
+                              title="Zurück zu automatischer Anpassung"
+                              className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--surface)] px-2 text-[10px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                            >
+                              <RotateCcw className="h-3 w-3" />
+                              <span>Auto</span>
+                            </button>
+                          )}
+                          <button
+                            id={`hifz-edit-${slot.id}`}
+                            type="button"
+                            onClick={() => startEditing(slot.id)}
+                            aria-label={`${slot.title} anpassen`}
+                            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-subtle)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                          >
+                            <Edit3 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Middle Row: Clear Full-Width Target Summary */}
+                      <div className="mt-3 rounded-xl bg-[var(--surface)] px-3.5 py-2.5">
+                        <div className="text-sm font-medium text-[var(--text)]">
+                          {slotPlan.summary}
+                        </div>
+                        <div className="mt-0.5 text-xs tabular-nums text-[var(--text-muted)]">
+                          {slotPlan.detail}
+                        </div>
+                      </div>
+
+                      {/* Bottom Action Row: Clean thumb-sized buttons */}
+                      {!isEditing && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2">
+                          {slotPlan.target ? (
+                            <button
+                              id={`hifz-open-${slot.id}`}
+                              type="button"
+                              onClick={() => openSlotInReader(slot.id, slotPlan.target!)}
+                              className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] px-3 py-2 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface)]"
+                            >
+                              <span>{slot.actionLabel}</span>
+                              <ArrowUpRight className="h-3.5 w-3.5" />
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setTab("memorized")}
+                              className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                            >
+                              <span>Unter „Auswendig“ markieren</span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+
+                          {slot.id === "sabaq" && done && slotPlan.target && (
+                            <button
+                              id="hifz-advance-sabaq-btn"
+                              type="button"
+                              onClick={completeAndAdvanceSabaq}
+                              className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                            >
+                              <span>In Sabqi &amp; weiter</span>
+                              <ArrowRight className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Mobile-Friendly Inline Editor */}
+                      {isEditing && (
+                        <div className="mt-3 space-y-3 rounded-xl border border-[var(--border)] bg-[var(--bg)] p-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <label className="text-xs font-medium text-[var(--text-muted)]">
+                              Surah wählen
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => handleUseCurrentSurah(slot.id)}
+                              className="text-xs underline text-[var(--text-muted)] hover:text-[var(--text)]"
+                            >
+                              Aktuelle ({currentSurah})
+                            </button>
+                          </div>
+
+                          <select
+                            value={draftTarget.surahId}
+                            onChange={(e) => {
+                              const nextId = Number(e.target.value);
+                              const nextCh = getChapterMeta(nextId);
+                              setDraftTarget({
+                                surahId: nextId,
+                                fromAyah: 1,
+                                toAyah: Math.min(
+                                  nextCh.versesCount,
+                                  slot.id === "sabaq" ? 10 : nextCh.versesCount
+                                ),
+                                page: nextCh.pages[0],
+                              });
+                            }}
+                            className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-sm text-[var(--text)] focus:outline-none"
+                          >
+                            {CHAPTERS.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.id}. {c.nameSimple} ({c.versesCount} Ayahs)
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="grid grid-cols-2 gap-2.5">
+                            <div>
+                              <label className="mb-1 block text-[11px] text-[var(--text-subtle)]">
+                                Von Ayah
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={1}
+                                max={getChapterMeta(draftTarget.surahId).versesCount}
+                                value={draftTarget.fromAyah}
+                                onChange={(e) =>
+                                  setDraftTarget({
+                                    ...draftTarget,
+                                    fromAyah: Number(e.target.value) || 1,
+                                  })
+                                }
+                                className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-sm tabular-nums text-[var(--text)] focus:outline-none"
+                              />
+                            </div>
+                            <div>
+                              <label className="mb-1 block text-[11px] text-[var(--text-subtle)]">
+                                Bis Ayah
+                              </label>
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min={1}
+                                max={getChapterMeta(draftTarget.surahId).versesCount}
+                                value={draftTarget.toAyah}
+                                onChange={(e) =>
+                                  setDraftTarget({
+                                    ...draftTarget,
+                                    toAyah: Number(e.target.value) || 1,
+                                  })
+                                }
+                                className="min-h-[40px] w-full rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3 text-sm tabular-nums text-[var(--text)] focus:outline-none"
+                              />
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-2 gap-2 pt-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingSlot(null);
+                                setDraftTarget(null);
+                              }}
+                              className="min-h-[40px] rounded-xl border border-[var(--border)] text-xs font-medium text-[var(--text-muted)] hover:bg-[var(--surface)]"
+                            >
+                              Abbrechen
+                            </button>
+                            <button
+                              type="button"
+                              onClick={saveEdit}
+                              className="min-h-[40px] rounded-xl bg-[var(--accent)] text-xs font-medium text-[var(--accent-fg)]"
+                            >
+                              Speichern
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  );
+                })}
+              </div>
+
+              <p className="text-[11px] leading-relaxed text-[var(--text-subtle)]">
+                Dein 3er Plan passt sich automatisch an, sobald du unter „Auswendig“ Suren oder ganze Juz markierst.
+              </p>
+            </div>
+          )}
+
+          {/* TAB 2: MEMORIZED OVERVIEW (PHONE-OPTIMIZED) */}
+          {tab === "memorized" && (
+            <div className="space-y-4">
+              {/* Progress Summary Card */}
+              <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div>
+                    <div className="text-2xl font-semibold tracking-tight tabular-nums text-[var(--text)]">
+                      {plan.stats.percent}%
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)]">
+                      {plan.stats.memorizedCount} / 114 Suren · {plan.stats.pagesCount} / 604 Seiten
+                    </div>
+                  </div>
+                  {plan.stats.learningCount > 0 && (
+                    <span className="shrink-0 rounded-full border border-[var(--border)] px-2.5 py-0.5 text-[11px] text-[var(--text-muted)]">
+                      {plan.stats.learningCount} in Arbeit
+                    </span>
+                  )}
+                </div>
+
+                <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface)]">
+                  <div
+                    className="h-full rounded-full bg-[var(--accent)] transition-all duration-300"
+                    style={{ width: `${plan.stats.percent}%` }}
+                  />
+                </div>
+              </div>
+
+              {/* View Switcher (114 Suren / 30 Juz) */}
+              <div className="grid grid-cols-2 rounded-xl border border-[var(--border)] bg-[var(--surface)] p-0.5">
+                <button
+                  id="memorized-view-surahs"
+                  type="button"
+                  onClick={() => setOverviewView("surahs")}
+                  className="min-h-[34px] rounded-lg text-xs font-medium transition-colors"
+                  style={{
+                    backgroundColor:
+                      overviewView === "surahs" ? "var(--surface-elevated)" : "transparent",
+                    color:
+                      overviewView === "surahs" ? "var(--text)" : "var(--text-subtle)",
+                  }}
+                >
+                  114 Suren
+                </button>
+                <button
+                  id="memorized-view-juz"
+                  type="button"
+                  onClick={() => setOverviewView("juz")}
+                  className="min-h-[34px] rounded-lg text-xs font-medium transition-colors"
+                  style={{
+                    backgroundColor:
+                      overviewView === "juz" ? "var(--surface-elevated)" : "transparent",
+                    color:
+                      overviewView === "juz" ? "var(--text)" : "var(--text-subtle)",
+                  }}
+                >
+                  30 Juz (Schnellwahl)
+                </button>
+              </div>
+
+              {/* 114 SURAHS VIEW */}
+              {overviewView === "surahs" && (
+                <div className="space-y-3">
+                  {/* Search + Filter row */}
+                  <div className="space-y-2">
+                    <div className="flex items-center gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2">
+                      <Search className="h-4 w-4 shrink-0 text-[var(--text-subtle)]" />
+                      <input
+                        id="memorized-search-input"
+                        type="text"
+                        value={surahSearch}
+                        onChange={(e) => setSurahSearch(e.target.value)}
+                        placeholder="Surah suchen (z. B. Mulk, 67, Kahf)..."
+                        className="w-full bg-transparent text-sm text-[var(--text)] placeholder:text-[var(--text-subtle)] focus:outline-none"
+                      />
+                      {surahSearch && (
+                        <button
+                          type="button"
+                          onClick={() => setSurahSearch("")}
+                          className="text-[var(--text-subtle)]"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-1.5 text-xs">
+                      {(["all", "memorized", "learning"] as StatusFilter[]).map((f) => (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => setFilter(f)}
+                          className="min-h-[34px] rounded-xl border text-xs font-medium transition-colors"
+                          style={{
+                            borderColor:
+                              filter === f ? "var(--border-strong)" : "var(--border)",
+                            backgroundColor:
+                              filter === f ? "var(--surface)" : "transparent",
+                            color: filter === f ? "var(--text)" : "var(--text-subtle)",
+                          }}
+                        >
+                          {f === "all" ? "Alle" : f === "memorized" ? "Gelernt" : "In Arbeit"}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <p className="text-[11px] text-[var(--text-subtle)]">
+                    Tippe auf eine Surah: Offen → In Arbeit (wird dein Sabaq) → Auswendig.
+                  </p>
+
+                  <div className="divide-y divide-[var(--border)] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)]">
+                    {filteredChapters.length === 0 ? (
+                      <p className="px-4 py-8 text-center text-xs text-[var(--text-subtle)]">
+                        Keine passenden Suren gefunden.
+                      </p>
+                    ) : (
+                      filteredChapters.map((ch) => {
+                        const status = memorizedSurahs[ch.id] ?? "none";
+                        return (
+                          <div
+                            key={ch.id}
+                            className="flex min-h-[54px] items-center justify-between gap-2 px-3.5 py-2 transition-colors hover:bg-[var(--highlight-bg)]"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => cycleSurahStatus(ch.id)}
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            >
+                              {statusBadge(status)}
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-baseline gap-1.5">
+                                  <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--text-subtle)]">
+                                    {ch.id}
+                                  </span>
+                                  <span className="truncate text-sm font-medium text-[var(--text)]">
+                                    {ch.nameSimple}
+                                  </span>
+                                </div>
+                                <div className="truncate text-[11px] text-[var(--text-subtle)]">
+                                  {status === "learning"
+                                    ? "In Arbeit · "
+                                    : status === "memorized"
+                                      ? "Auswendig · "
+                                      : ""}
+                                  {ch.versesCount} Ayahs · S. {ch.pages[0]}
+                                </div>
+                              </div>
+                            </button>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <span
+                                className="quran-arabic-compact text-base text-[var(--text-muted)]"
+                                lang="ar"
+                              >
+                                {ch.nameArabic}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setMode("hifz");
+                                  navigateTo(ch.id, 1, ch.pages[0]);
+                                  setOpen(false);
+                                }}
+                                aria-label={`${ch.nameSimple} im Hifz öffnen`}
+                                className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-subtle)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                              >
+                                <ArrowUpRight className="h-4 w-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* 30 JUZ QUICK-MARK GRID */}
+              {overviewView === "juz" && (
+                <div className="space-y-3">
+                  <p className="text-xs leading-relaxed text-[var(--text-subtle)]">
+                    Tippe auf ein Juz, um alle Suren dieses Juz mit 1 Tap als auswendig zu markieren — dein 3er Plan (Sabaq, Sabqi, Manzil) passt sich sofort an.
+                  </p>
+                  <div className="grid grid-cols-3 gap-2">
+                    {juzStats.map((j) => (
+                      <button
+                        key={j.juzNumber}
+                        id={`juz-btn-${j.juzNumber}`}
+                        type="button"
+                        onClick={() => markJuzMemorized(j.juzNumber, !j.allMemorized)}
+                        className="flex min-h-[58px] flex-col items-center justify-center rounded-xl border px-2 py-2 text-center transition-colors"
+                        style={{
+                          backgroundColor: j.allMemorized
+                            ? "var(--accent)"
+                            : "var(--surface-elevated)",
+                          borderColor: j.allMemorized
+                            ? "var(--accent)"
+                            : "var(--border)",
+                          color: j.allMemorized
+                            ? "var(--accent-fg)"
+                            : "var(--text)",
+                        }}
+                      >
+                        <span className="text-xs font-semibold tabular-nums">
+                          Juz {j.juzNumber}
+                        </span>
+                        <span
+                          className="mt-0.5 text-[11px] tabular-nums"
+                          style={{
+                            color: j.allMemorized
+                              ? "var(--accent-fg)"
+                              : "var(--text-subtle)",
+                            opacity: j.allMemorized ? 0.85 : 1,
+                          }}
+                        >
+                          {j.memorizedCount}/{j.surahCount}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Current Surah quick mark shortcut */}
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 py-3 text-xs">
+                <span className="truncate text-[var(--text-muted)]">
+                  Aktuell: <strong className="text-[var(--text)]">{getChapterMeta(currentSurah).nameSimple}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSurahStatus(
+                      currentSurah,
+                      memorizedSurahs[currentSurah] === "memorized" ? "none" : "memorized"
+                    )
+                  }
+                  className="min-h-[34px] shrink-0 rounded-full border border-[var(--border-strong)] px-3 text-xs font-medium text-[var(--text)] hover:bg-[var(--surface)]"
+                >
+                  {memorizedSurahs[currentSurah] === "memorized"
+                    ? "Gelernt ✓"
+                    : "Als gelernt markieren"}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
+}

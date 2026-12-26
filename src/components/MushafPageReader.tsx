@@ -1,0 +1,378 @@
+"use client";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { getChapterMeta } from "@/data/quranMetadata";
+import {
+  getCachedPageSync,
+  loadMushafPage,
+  prefetchMushafPage,
+} from "@/lib/quranService";
+import { useQuranStore } from "@/store/useQuranStore";
+import type { MushafPageData, VerseData } from "@/types/quran";
+import { toArabicIndic } from "@/components/QuranReader";
+
+interface MushafPageReaderProps {
+  onSelectAyah: (verse: VerseData, rect: DOMRect) => void;
+}
+
+interface SurahGroup {
+  chapterId: number;
+  startsHere: boolean;
+  verses: Array<VerseData & { chapterId: number }>;
+}
+
+export function MushafPageReader({ onSelectAyah }: MushafPageReaderProps) {
+  const currentPage = useQuranStore((s) => s.currentPage);
+  const reciterId = useQuranStore((s) => s.reciterId);
+  const fontSize = useQuranStore((s) => s.fontSize);
+  const popoverAyah = useQuranStore((s) => s.popoverAyah);
+  const playingSurah = useQuranStore((s) => s.playingSurah);
+  const playingAyah = useQuranStore((s) => s.playingAyah);
+  const bookmarks = useQuranStore((s) => s.bookmarks);
+
+  const navigateToPage = useQuranStore((s) => s.navigateToPage);
+  const syncPageFromReader = useQuranStore((s) => s.syncPageFromReader);
+  const setQuickJumpOpen = useQuranStore((s) => s.setQuickJumpOpen);
+
+  const [reloadNonce, setReloadNonce] = useState(0);
+  const reqKey = `${currentPage}:${reloadNonce}`;
+  const [fetchState, setFetchState] = useState<{
+    key: string;
+    data: MushafPageData | null;
+    error: string | null;
+  }>({ key: "", data: null, error: null });
+
+  const syncHit = getCachedPageSync(currentPage);
+  const pageData =
+    syncHit ?? (fetchState.key === reqKey ? fetchState.data : null);
+  const error =
+    syncHit ? null : fetchState.key === reqKey ? fetchState.error : null;
+  const loading = !pageData && !error;
+
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+
+  // Load current Mushaf page + quietly prefetch adjacent pages for instant page turns
+  useEffect(() => {
+    let cancelled = false;
+
+    loadMushafPage(currentPage, reciterId)
+      .then((data) => {
+        if (cancelled) return;
+        setFetchState({ key: reqKey, data, error: null });
+        const firstVerse = data.verses[0];
+        if (firstVerse) {
+          syncPageFromReader(currentPage, firstVerse.chapterId, firstVerse.verseNumber);
+        }
+        prefetchMushafPage(currentPage + 1, reciterId);
+        prefetchMushafPage(currentPage - 1, reciterId);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setFetchState({
+            key: reqKey,
+            data: null,
+            error: err instanceof Error ? err.message : "Could not load Mushaf page",
+          });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [currentPage, reciterId, reqKey, syncPageFromReader]);
+
+  // Reset scroll to top softly on page turn so each Mushaf page opens cleanly at line 1
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+  }, [currentPage]);
+
+  // Desktop ArrowLeft (Next page, RTL Mushaf) / ArrowRight (Prev page)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inEditable =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (inEditable) return;
+      if (useQuranStore.getState().quickJumpOpen || useQuranStore.getState().hifzDrawerOpen) return;
+
+      if (e.key === "ArrowLeft" && currentPage < 604) {
+        e.preventDefault();
+        navigateToPage(currentPage + 1);
+      } else if (e.key === "ArrowRight" && currentPage > 1) {
+        e.preventDefault();
+        navigateToPage(currentPage - 1);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [currentPage, navigateToPage]);
+
+  const groups = useMemo<SurahGroup[]>(() => {
+    if (!pageData) return [];
+    const out: SurahGroup[] = [];
+    for (const v of pageData.verses) {
+      const prev = out[out.length - 1];
+      if (!prev || prev.chapterId !== v.chapterId) {
+        out.push({
+          chapterId: v.chapterId,
+          startsHere: v.verseNumber === 1,
+          verses: [v],
+        });
+      } else {
+        prev.verses.push(v);
+      }
+    }
+    return out;
+  }, [pageData]);
+
+  const bookmarkedSet = useMemo(
+    () => new Set(bookmarks.map((b) => b.verseKey)),
+    [bookmarks]
+  );
+
+  const surahHeaderNames = useMemo(() => {
+    if (groups.length === 0) return "";
+    return groups
+      .map((g) => getChapterMeta(g.chapterId).nameSimple)
+      .join(" · ");
+  }, [groups]);
+
+  // Natural horizontal swipe for RTL Mushaf page turning
+  const handleTouchStart = (e: React.TouchEvent) => {
+    const t = e.touches[0];
+    if (!t) return;
+    touchStartRef.current = { x: t.clientX, y: t.clientY };
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start) return;
+    const t = e.changedTouches[0];
+    if (!t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    // Only trigger on clear horizontal swipe
+    if (Math.abs(dx) < 56 || Math.abs(dx) < Math.abs(dy) * 1.4) return;
+    // RTL Mushaf turning: swipe right -> next page, swipe left -> previous page
+    if (dx > 0 && currentPage < 604) {
+      navigateToPage(currentPage + 1);
+    } else if (dx < 0 && currentPage > 1) {
+      navigateToPage(currentPage - 1);
+    }
+  };
+
+  return (
+    <main
+      id="mushaf-page-reader"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+      className="mx-auto flex min-h-dvh w-full max-w-[760px] flex-col justify-between px-4 pt-18 pb-24 sm:px-10 sm:pt-22"
+    >
+      {/* Mushaf Sheet */}
+      <section
+        aria-label={`Mushaf Page ${currentPage}`}
+        className="flex flex-1 flex-col justify-between rounded-2xl px-4 py-5 sm:border sm:border-[var(--border)] sm:px-10 sm:py-8"
+        style={{
+          backgroundColor: "var(--bg)",
+        }}
+      >
+        {/* Whisper-quiet Mushaf Running Header */}
+        <header className="mb-6 flex items-center justify-between border-b border-[var(--border)] pb-3 text-[11px] font-medium tracking-[0.06em] text-[var(--text-subtle)]">
+          <span>
+            Juz {pageData?.juzNumber ?? "—"}
+          </span>
+          <span className="truncate px-3 text-[var(--text-muted)]">
+            {surahHeaderNames || "Madani Mushaf"}
+          </span>
+          <button
+            type="button"
+            onClick={() => setQuickJumpOpen(true)}
+            className="tabular-nums transition-colors hover:text-[var(--text)]"
+            title="Jump to any page (Cmd+K → 'p 562')"
+          >
+            p. {currentPage} · {toArabicIndic(currentPage)}
+          </button>
+        </header>
+
+        {/* Error state */}
+        {error && !pageData && (
+          <div className="my-20 text-center">
+            <p className="mb-3 text-sm text-[var(--text-muted)]">{error}</p>
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="rounded-full bg-[var(--accent)] px-4 py-1.5 text-xs font-medium text-[var(--accent-fg)]"
+            >
+              Retry
+            </button>
+          </div>
+        )}
+
+        {/* Loading shimmer */}
+        {loading && !pageData && (
+          <div className="my-auto space-y-5 py-8" aria-busy="true">
+            {Array.from({ length: 8 }).map((_, i) => (
+              <div
+                key={i}
+                className="mx-auto h-7 rounded bg-[var(--surface)] animate-subtle-pulse"
+                style={{ width: `${84 + (i % 3) * 5}%` }}
+              />
+            ))}
+          </div>
+        )}
+
+        {/* Single-Page Authentic Mushaf Content */}
+        {pageData && (
+          <div className="my-auto space-y-7 py-2">
+            {groups.map((group) => {
+              const ch = getChapterMeta(group.chapterId);
+              return (
+                <div key={`${currentPage}-${group.chapterId}`}>
+                  {group.startsHere && (
+                    <div className="mb-5 text-center">
+                      <div className="mx-auto mb-2 inline-flex items-center gap-3 border-y border-[var(--border-strong)] px-6 py-2">
+                        <span className="text-[11px] font-medium tracking-[0.12em] uppercase text-[var(--text-subtle)]">
+                          {ch.id} · {ch.nameSimple}
+                        </span>
+                        <span
+                          className="quran-arabic-compact text-2xl text-[var(--text)]"
+                          lang="ar"
+                        >
+                          {ch.nameArabic}
+                        </span>
+                      </div>
+                      {ch.bismillahPre && (
+                        <div
+                          className="quran-arabic mt-2 text-center text-[var(--text)]"
+                          style={{
+                            fontSize: `${Math.max(22, Math.min(32, fontSize * 0.84))}px`,
+                          }}
+                          lang="ar"
+                        >
+                          بِسْمِ ٱللَّهِ ٱلرَّحْمَـٰنِ ٱلرَّحِيمِ
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  <article
+                    dir="rtl"
+                    lang="ar"
+                    className="quran-arabic text-justify [text-align-last:center] text-[var(--text)]"
+                    style={{ fontSize: `${fontSize}px` }}
+                  >
+                    {group.verses.map((verse) => {
+                      const isReciting =
+                        playingSurah === verse.chapterId &&
+                        playingAyah === verse.verseNumber;
+                      const isSelected =
+                        popoverAyah === verse.verseNumber &&
+                        useQuranStore.getState().currentSurah === verse.chapterId;
+                      const isBookmarked = bookmarkedSet.has(verse.verseKey);
+
+                      return (
+                        <span
+                          key={verse.verseKey}
+                          data-ayah={verse.verseNumber}
+                          data-verse-key={verse.verseKey}
+                          role="button"
+                          tabIndex={0}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            syncPageFromReader(
+                              currentPage,
+                              verse.chapterId,
+                              verse.verseNumber
+                            );
+                            onSelectAyah(verse, e.currentTarget.getBoundingClientRect());
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" || e.key === " ") {
+                              e.preventDefault();
+                              syncPageFromReader(
+                                currentPage,
+                                verse.chapterId,
+                                verse.verseNumber
+                              );
+                              onSelectAyah(verse, e.currentTarget.getBoundingClientRect());
+                            }
+                          }}
+                          className="cursor-pointer rounded-md px-1 py-0.5 transition-colors duration-150 hover:bg-[var(--highlight-bg)] focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+                          style={{
+                            backgroundColor: isReciting
+                              ? "var(--playing-bg)"
+                              : isSelected
+                                ? "var(--highlight-bg)"
+                                : undefined,
+                          }}
+                        >
+                          {verse.textUthmani}
+                          <span
+                            className="ayah-marker"
+                            style={
+                              isBookmarked || isReciting
+                                ? {
+                                    borderColor: "var(--accent)",
+                                    color: "var(--text)",
+                                  }
+                                : undefined
+                            }
+                            title={`Ayah ${verse.verseKey}`}
+                          >
+                            {toArabicIndic(verse.verseNumber)}
+                          </span>{" "}
+                        </span>
+                      );
+                    })}
+                  </article>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* RTL Mushaf Page-Turn Footer (Next Page on Left, Prev Page on Right) */}
+        <footer className="mt-8 flex items-center justify-between gap-2 border-t border-[var(--border)] pt-4">
+          <button
+            id="mushaf-next-page-btn"
+            type="button"
+            disabled={currentPage >= 604}
+            onClick={() => navigateToPage(currentPage + 1)}
+            className="group flex items-center gap-1.5 rounded-full border border-[var(--border)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-25"
+            title="Next Mushaf Page (ArrowLeft or swipe right)"
+          >
+            <ChevronLeft className="h-3.5 w-3.5 transition-transform group-hover:-translate-x-0.5" />
+            <span>Page {Math.min(604, currentPage + 1)}</span>
+          </button>
+
+          <button
+            id="mushaf-page-indicator-btn"
+            type="button"
+            onClick={() => setQuickJumpOpen(true)}
+            className="rounded-full px-3 py-1 text-xs font-medium tabular-nums text-[var(--text-subtle)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+          >
+            {currentPage} / 604
+          </button>
+
+          <button
+            id="mushaf-prev-page-btn"
+            type="button"
+            disabled={currentPage <= 1}
+            onClick={() => navigateToPage(currentPage - 1)}
+            className="group flex items-center gap-1.5 rounded-full border border-[var(--border)] px-3.5 py-1.5 text-xs font-medium text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)] disabled:opacity-25"
+            title="Previous Mushaf Page (ArrowRight or swipe left)"
+          >
+            <span>Page {Math.max(1, currentPage - 1)}</span>
+            <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
+          </button>
+        </footer>
+      </section>
+    </main>
+  );
+}
