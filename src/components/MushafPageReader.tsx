@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getChapterMeta } from "@/data/quranMetadata";
+import { tokenizeUthmaniVerse } from "@/lib/arabicAnalyzer";
 import {
   getCachedPageSync,
   loadMushafPage,
@@ -11,9 +12,11 @@ import {
 import { useQuranStore } from "@/store/useQuranStore";
 import type { MushafPageData, VerseData } from "@/types/quran";
 import { toArabicIndic } from "@/components/QuranReader";
+import type { SelectedWordTarget } from "@/components/WordInspectorDrawer";
 
 interface MushafPageReaderProps {
   onSelectAyah: (verse: VerseData, rect: DOMRect) => void;
+  onSelectWord: (target: SelectedWordTarget) => void;
 }
 
 interface SurahGroup {
@@ -22,7 +25,10 @@ interface SurahGroup {
   verses: Array<VerseData & { chapterId: number }>;
 }
 
-export function MushafPageReader({ onSelectAyah }: MushafPageReaderProps) {
+export function MushafPageReader({
+  onSelectAyah,
+  onSelectWord,
+}: MushafPageReaderProps) {
   const currentPage = useQuranStore((s) => s.currentPage);
   const reciterId = useQuranStore((s) => s.reciterId);
   const fontSize = useQuranStore((s) => s.fontSize);
@@ -275,35 +281,14 @@ export function MushafPageReader({ onSelectAyah }: MushafPageReaderProps) {
                         popoverAyah === verse.verseNumber &&
                         useQuranStore.getState().currentSurah === verse.chapterId;
                       const isBookmarked = bookmarkedSet.has(verse.verseKey);
+                      const tokens = tokenizeUthmaniVerse(verse.textUthmani);
 
                       return (
                         <span
                           key={verse.verseKey}
                           data-ayah={verse.verseNumber}
                           data-verse-key={verse.verseKey}
-                          role="button"
-                          tabIndex={0}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            syncPageFromReader(
-                              currentPage,
-                              verse.chapterId,
-                              verse.verseNumber
-                            );
-                            onSelectAyah(verse, e.currentTarget.getBoundingClientRect());
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === "Enter" || e.key === " ") {
-                              e.preventDefault();
-                              syncPageFromReader(
-                                currentPage,
-                                verse.chapterId,
-                                verse.verseNumber
-                              );
-                              onSelectAyah(verse, e.currentTarget.getBoundingClientRect());
-                            }
-                          }}
-                          className="cursor-pointer rounded-md px-1 py-0.5 transition-colors duration-150 hover:bg-[var(--highlight-bg)] focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+                          className="rounded-md transition-colors duration-150"
                           style={{
                             backgroundColor: isReciting
                               ? "var(--playing-bg)"
@@ -312,9 +297,73 @@ export function MushafPageReader({ onSelectAyah }: MushafPageReaderProps) {
                                 : undefined,
                           }}
                         >
-                          {verse.textUthmani}
+                          {tokens.map((tok, tokenIdx) => (
+                            <span key={`${verse.verseKey}-${tokenIdx}`}>
+                              <span
+                                data-word-token={
+                                  tok.wordPosition
+                                    ? `${verse.verseKey}:${tok.wordPosition}`
+                                    : `${verse.verseKey}:sign-${tokenIdx}`
+                                }
+                                role="button"
+                                tabIndex={0}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  syncPageFromReader(
+                                    currentPage,
+                                    verse.chapterId,
+                                    verse.verseNumber
+                                  );
+                                  onSelectWord({
+                                    surahId: verse.chapterId,
+                                    ayahNumber: verse.verseNumber,
+                                    verseKey: verse.verseKey,
+                                    verse,
+                                    tokenIndex: tokenIdx,
+                                  });
+                                }}
+                                onKeyDown={(e) => {
+                                  if (e.key === "Enter" || e.key === " ") {
+                                    e.preventDefault();
+                                    syncPageFromReader(
+                                      currentPage,
+                                      verse.chapterId,
+                                      verse.verseNumber
+                                    );
+                                    onSelectWord({
+                                      surahId: verse.chapterId,
+                                      ayahNumber: verse.verseNumber,
+                                      verseKey: verse.verseKey,
+                                      verse,
+                                      tokenIndex: tokenIdx,
+                                    });
+                                  }
+                                }}
+                                className="cursor-pointer rounded-md px-0.5 transition-colors duration-100 hover:bg-[var(--highlight-bg)] focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+                              >
+                                {tok.text}
+                              </span>{" "}
+                            </span>
+                          ))}
                           <span
-                            className="ayah-marker"
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              syncPageFromReader(
+                                currentPage,
+                                verse.chapterId,
+                                verse.verseNumber
+                              );
+                              onSelectAyah(verse, e.currentTarget.getBoundingClientRect());
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                onSelectAyah(verse, e.currentTarget.getBoundingClientRect());
+                              }
+                            }}
+                            className="ayah-marker cursor-pointer hover:border-[var(--accent)] hover:text-[var(--text)]"
                             style={
                               isBookmarked || isReciting
                                 ? {
@@ -323,7 +372,7 @@ export function MushafPageReader({ onSelectAyah }: MushafPageReaderProps) {
                                   }
                                 : undefined
                             }
-                            title={`Ayah ${verse.verseKey}`}
+                            title={`Ayah ${verse.verseKey} Aktionen`}
                           >
                             {toArabicIndic(verse.verseNumber)}
                           </span>{" "}

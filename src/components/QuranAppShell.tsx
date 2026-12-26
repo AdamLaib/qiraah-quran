@@ -10,6 +10,10 @@ import { QuranReader } from "@/components/QuranReader";
 import { TafsirDrawer } from "@/components/TafsirDrawer";
 import { TopBar } from "@/components/TopBar";
 import { WaveFastScroller } from "@/components/WaveFastScroller";
+import {
+  WordInspectorDrawer,
+  type SelectedWordTarget,
+} from "@/components/WordInspectorDrawer";
 import { getCachedSurahSync, loadSurah, prefetchSurah } from "@/lib/quranService";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { SurahData, VerseData } from "@/types/quran";
@@ -56,6 +60,13 @@ export function QuranAppShell() {
     surahId: number;
     mode: string;
   } | null>(null);
+
+  // Selected word / Arabic sign inspector drawer state
+  const [selectedWord, setSelectedWord] = useState<SelectedWordTarget | null>(null);
+  const selectedWordRef = useRef<SelectedWordTarget | null>(null);
+  useEffect(() => {
+    selectedWordRef.current = selectedWord;
+  }, [selectedWord]);
 
   const visiblePopoverTarget =
     popoverTarget &&
@@ -125,11 +136,13 @@ export function QuranAppShell() {
     win.__qiraahHandleBack = () => {
       const st = useQuranStore.getState();
       if (
+        selectedWordRef.current !== null ||
         st.quickJumpOpen ||
         st.tafsirVerseKey ||
         st.hifzDrawerOpen ||
         st.popoverAyah !== null
       ) {
+        setSelectedWord(null);
         setPopoverTarget(null);
         st.closeAllOverlays();
         return true;
@@ -188,6 +201,7 @@ export function QuranAppShell() {
       }
 
       if (e.key === "Escape") {
+        setSelectedWord(null);
         setPopoverTarget(null);
         closeAllOverlays();
         return;
@@ -269,10 +283,20 @@ export function QuranAppShell() {
   const handleSelectAyah = useCallback(
     (verse: VerseData, rect: DOMRect) => {
       const targetSurah = verse.chapterId ?? currentSurah;
+      setSelectedWord(null);
       setPopoverAyah(verse.verseNumber);
       setPopoverTarget({ verse, rect, surahId: targetSurah, mode });
     },
     [setPopoverAyah, currentSurah, mode]
+  );
+
+  const handleSelectWord = useCallback(
+    (target: SelectedWordTarget) => {
+      setPopoverTarget(null);
+      setPopoverAyah(null);
+      setSelectedWord(target);
+    },
+    [setPopoverAyah]
   );
 
   const handleClosePopover = useCallback(() => {
@@ -289,7 +313,10 @@ export function QuranAppShell() {
       <TopBar onBeforeLayoutChange={captureScrollAnchor} />
 
       {mode === "read" ? (
-        <MushafPageReader onSelectAyah={handleSelectAyah} />
+        <MushafPageReader
+          onSelectAyah={handleSelectAyah}
+          onSelectWord={handleSelectWord}
+        />
       ) : (
         <QuranReader
           surahData={surahData}
@@ -297,6 +324,7 @@ export function QuranAppShell() {
           error={error}
           onRetry={() => setReloadNonce((n) => n + 1)}
           onSelectAyah={handleSelectAyah}
+          onSelectWord={handleSelectWord}
         />
       )}
 
@@ -309,6 +337,11 @@ export function QuranAppShell() {
       />
 
       <TafsirDrawer surahData={surahData} />
+
+      <WordInspectorDrawer
+        selection={selectedWord}
+        onChangeSelection={setSelectedWord}
+      />
 
       <HifzTrackerDrawer />
 

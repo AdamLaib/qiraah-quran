@@ -3,8 +3,10 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Bookmark, ChevronLeft, ChevronRight, Play, RotateCcw } from "lucide-react";
 import { getChapterMeta, TRANSLATIONS } from "@/data/quranMetadata";
+import { tokenizeUthmaniVerse } from "@/lib/arabicAnalyzer";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { SurahData, VerseData } from "@/types/quran";
+import type { SelectedWordTarget } from "@/components/WordInspectorDrawer";
 
 const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 
@@ -21,6 +23,7 @@ interface QuranReaderProps {
   error: string | null;
   onRetry: () => void;
   onSelectAyah: (verse: VerseData, rect: DOMRect) => void;
+  onSelectWord: (target: SelectedWordTarget) => void;
 }
 
 export function QuranReader({
@@ -29,6 +32,7 @@ export function QuranReader({
   error,
   onRetry,
   onSelectAyah,
+  onSelectWord,
 }: QuranReaderProps) {
   const currentSurah = useQuranStore((s) => s.currentSurah);
   const mode = useQuranStore((s) => s.mode);
@@ -440,7 +444,48 @@ export function QuranReader({
                   }`}
                   style={{ fontSize: `${fontSize}px` }}
                 >
-                  {verse.textUthmani}
+                  {mode === "study"
+                    ? tokenizeUthmaniVerse(verse.textUthmani).map((tok, tokenIdx) => (
+                        <span key={`${verse.verseKey}-${tokenIdx}`}>
+                          <span
+                            data-word-token={
+                              tok.wordPosition
+                                ? `${verse.verseKey}:${tok.wordPosition}`
+                                : `${verse.verseKey}:sign-${tokenIdx}`
+                            }
+                            role="button"
+                            tabIndex={0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveAyah(verse.verseNumber, verse.pageNumber);
+                              onSelectWord({
+                                surahId: currentSurah,
+                                ayahNumber: verse.verseNumber,
+                                verseKey: verse.verseKey,
+                                verse,
+                                tokenIndex: tokenIdx,
+                              });
+                            }}
+                            onKeyDown={(e) => {
+                              if (e.key === "Enter" || e.key === " ") {
+                                e.preventDefault();
+                                setActiveAyah(verse.verseNumber, verse.pageNumber);
+                                onSelectWord({
+                                  surahId: currentSurah,
+                                  ayahNumber: verse.verseNumber,
+                                  verseKey: verse.verseKey,
+                                  verse,
+                                  tokenIndex: tokenIdx,
+                                });
+                              }
+                            }}
+                            className="cursor-pointer rounded-md px-0.5 transition-colors duration-100 hover:bg-[var(--surface)] focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+                          >
+                            {tok.text}
+                          </span>{" "}
+                        </span>
+                      ))
+                    : verse.textUthmani}
                   <span className="ayah-marker">{toArabicIndic(verse.verseNumber)}</span>
                 </p>
 

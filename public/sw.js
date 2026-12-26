@@ -1,4 +1,4 @@
-const CACHE_NAME = "qiraah-static-v1";
+const CACHE_NAME = "qiraah-static-v2";
 const PRECACHE_URLS = [
   "/",
   "/fonts/UthmanicHafs1Ver18.woff2",
@@ -6,7 +6,12 @@ const PRECACHE_URLS = [
   "/data/surah-1.json",
   "/data/surah-18.json",
   "/data/surah-67.json",
+  "/data/roots-index.json",
+  "/data/morph/1.json",
+  "/data/morph/18.json",
+  "/data/morph/67.json",
   "/icons/icon.svg",
+  "/icons/icon-192.png",
 ];
 
 self.addEventListener("install", (event) => {
