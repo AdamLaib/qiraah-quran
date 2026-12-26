@@ -572,7 +572,7 @@ export function MushafPageReader({
         </footer>
 
         <p className="mt-3 text-center text-[10px] text-[var(--text-subtle)]">
-          Hover/Tippen für Wort-Wurzel &amp; Menü · Wischen zum Blättern · Qira&apos;ah v1.0.7
+          Hover/Tippen für Wort-Wurzel &amp; Menü · Wischen zum Blättern · Qira&apos;ah v1.0.8
         </p>
       </section>
     </main>

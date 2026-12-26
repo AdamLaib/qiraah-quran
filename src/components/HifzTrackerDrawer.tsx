@@ -6,6 +6,8 @@ import {
   ArrowUpRight,
   Check,
   Edit3,
+  Minus,
+  Plus,
   RotateCcw,
   Search,
   X,
@@ -18,6 +20,8 @@ import type { HifzSlotType, HifzTarget, MemorizationStatus } from "@/types/quran
 type DrawerTab = "daily" | "memorized";
 type OverviewView = "surahs" | "juz";
 type StatusFilter = "all" | "memorized" | "learning";
+
+const DAILY_AYAH_PRESETS = [1, 3, 5, 7, 10] as const;
 
 const SLOT_META: Array<{
   id: HifzSlotType;
@@ -61,6 +65,7 @@ function HifzTrackerSheet() {
   const currentSurah = useQuranStore((s) => s.currentSurah);
   const currentPage = useQuranStore((s) => s.currentPage);
   const hifzDirection = useQuranStore((s) => s.hifzDirection);
+  const dailyAyahTarget = useQuranStore((s) => s.dailyAyahTarget);
   const memorizedSurahs = useQuranStore((s) => s.memorizedSurahs);
   const recentMemorizedOrder = useQuranStore((s) => s.recentMemorizedOrder);
   const manualSabaq = useQuranStore((s) => s.manualSabaq);
@@ -69,6 +74,7 @@ function HifzTrackerSheet() {
   const dailyHifz = useQuranStore((s) => s.dailyHifz);
 
   const setHifzDirection = useQuranStore((s) => s.setHifzDirection);
+  const setDailyAyahTarget = useQuranStore((s) => s.setDailyAyahTarget);
   const setSurahStatus = useQuranStore((s) => s.setSurahStatus);
   const cycleSurahStatus = useQuranStore((s) => s.cycleSurahStatus);
   const markJuzMemorized = useQuranStore((s) => s.markJuzMemorized);
@@ -112,6 +118,7 @@ function HifzTrackerSheet() {
         manualSabaq,
         manualSabqi,
         manualManzil,
+        dailyAyahTarget,
       }),
     [
       memorizedSurahs,
@@ -120,6 +127,7 @@ function HifzTrackerSheet() {
       manualSabaq,
       manualSabqi,
       manualManzil,
+      dailyAyahTarget,
     ]
   );
 
@@ -187,7 +195,7 @@ function HifzTrackerSheet() {
         : {
             surahId: ch.id,
             fromAyah: 1,
-            toAyah: Math.min(ch.versesCount, slot === "sabaq" ? 10 : ch.versesCount),
+            toAyah: Math.min(ch.versesCount, slot === "sabaq" ? dailyAyahTarget : ch.versesCount),
             page: ch.pages[0],
           }
     );
@@ -225,7 +233,7 @@ function HifzTrackerSheet() {
     setHifzSlotOverride(slot, {
       surahId: ch.id,
       fromAyah: 1,
-      toAyah: Math.min(ch.versesCount, slot === "sabaq" ? 10 : ch.versesCount),
+      toAyah: Math.min(ch.versesCount, slot === "sabaq" ? dailyAyahTarget : ch.versesCount),
       page: currentPage,
     });
     setEditingSlot(null);
@@ -279,7 +287,7 @@ function HifzTrackerSheet() {
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="text-[10px] font-medium tracking-[0.12em] uppercase text-[var(--text-subtle)]">
-              Hifz Plan · v1.0.7
+              Hifz Plan · v1.0.8
             </div>
             <h2 className="truncate text-base font-semibold tracking-[-0.01em] text-[var(--text)]">
               Sabaq · Sabqi · Manzil
@@ -382,6 +390,75 @@ function HifzTrackerSheet() {
                   </button>
                 </div>
               </div>
+
+              {/* Minimalist Daily Ayah Goal Control (Default 3 Ayat / Tag, adjustable 1..30) */}
+              <section
+                id="hifz-daily-goal-card"
+                aria-label="Tägliches Lernziel in Ayat"
+                className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3.5 py-3"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-xs font-medium text-[var(--text)]">
+                      Tägliches Lernziel
+                    </div>
+                    <div className="text-[11px] tabular-nums text-[var(--text-subtle)]">
+                      <span id="hifz-daily-goal-value">
+                        {dailyAyahTarget} {dailyAyahTarget === 1 ? "Ayah" : "Ayat"}
+                      </span>{" "}
+                      pro Tag (Sabaq)
+                    </div>
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-1.5">
+                    <button
+                      id="hifz-daily-goal-dec"
+                      type="button"
+                      disabled={dailyAyahTarget <= 1}
+                      onClick={() => setDailyAyahTarget(dailyAyahTarget - 1)}
+                      aria-label="Tagesziel verringern"
+                      className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-strong)] text-[var(--text)] transition-colors hover:bg-[var(--surface)] disabled:opacity-30"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="min-w-[28px] text-center text-sm font-semibold tabular-nums text-[var(--text)]">
+                      {dailyAyahTarget}
+                    </span>
+                    <button
+                      id="hifz-daily-goal-inc"
+                      type="button"
+                      disabled={dailyAyahTarget >= 30}
+                      onClick={() => setDailyAyahTarget(dailyAyahTarget + 1)}
+                      aria-label="Tagesziel erhöhen"
+                      className="flex h-8 w-8 items-center justify-center rounded-full border border-[var(--border-strong)] text-[var(--text)] transition-colors hover:bg-[var(--surface)] disabled:opacity-30"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Quick 1-Tap Presets */}
+                <div className="mt-2.5 flex items-center gap-1.5">
+                  {DAILY_AYAH_PRESETS.map((preset) => {
+                    const active = dailyAyahTarget === preset;
+                    return (
+                      <button
+                        key={preset}
+                        id={`hifz-daily-preset-${preset}`}
+                        type="button"
+                        onClick={() => setDailyAyahTarget(preset)}
+                        className="flex-1 rounded-full py-1 text-[11px] font-medium tabular-nums transition-colors"
+                        style={{
+                          backgroundColor: active ? "var(--accent)" : "var(--surface)",
+                          color: active ? "var(--accent-fg)" : "var(--text-muted)",
+                        }}
+                      >
+                        {preset}
+                      </button>
+                    );
+                  })}
+                </div>
+              </section>
 
               {/* 3 Mobile-Optimized Cards */}
               <div className="space-y-3">
@@ -537,7 +614,7 @@ function HifzTrackerSheet() {
                                 fromAyah: 1,
                                 toAyah: Math.min(
                                   nextCh.versesCount,
-                                  slot.id === "sabaq" ? 10 : nextCh.versesCount
+                                  slot.id === "sabaq" ? dailyAyahTarget : nextCh.versesCount
                                 ),
                                 page: nextCh.pages[0],
                               });

@@ -4,6 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { Bookmark, ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
 import { getChapterMeta, TRANSLATIONS } from "@/data/quranMetadata";
 import { tokenizeUthmaniVerse } from "@/lib/arabicAnalyzer";
+import { computeAdaptiveHifzPlan } from "@/lib/hifzPlanner";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { SurahData, VerseData } from "@/types/quran";
 import type { WordHoverTarget } from "@/components/WordHoverPopover";
@@ -303,9 +304,42 @@ export function QuranReader({
     [verses, revealedAyahs]
   );
 
-  const memorizedStatus = useQuranStore((s) => s.memorizedSurahs[currentSurah] ?? "none");
+  const memorizedSurahs = useQuranStore((s) => s.memorizedSurahs);
+  const recentMemorizedOrder = useQuranStore((s) => s.recentMemorizedOrder);
+  const hifzDirection = useQuranStore((s) => s.hifzDirection);
+  const manualSabaq = useQuranStore((s) => s.manualSabaq);
+  const manualSabqi = useQuranStore((s) => s.manualSabqi);
+  const manualManzil = useQuranStore((s) => s.manualManzil);
+  const dailyAyahTarget = useQuranStore((s) => s.dailyAyahTarget);
+  const memorizedStatus = memorizedSurahs[currentSurah] ?? "none";
   const setSurahStatus = useQuranStore((s) => s.setSurahStatus);
   const setHifzDrawerOpen = useQuranStore((s) => s.setHifzDrawerOpen);
+
+  const todaySabaqTarget = useMemo(() => {
+    if (mode !== "hifz") return null;
+    const plan = computeAdaptiveHifzPlan({
+      memorizedSurahs,
+      recentMemorizedOrder,
+      direction: hifzDirection,
+      manualSabaq,
+      manualSabqi,
+      manualManzil,
+      dailyAyahTarget,
+    });
+    return plan.sabaq.target;
+  }, [
+    mode,
+    memorizedSurahs,
+    recentMemorizedOrder,
+    hifzDirection,
+    manualSabaq,
+    manualSabqi,
+    manualManzil,
+    dailyAyahTarget,
+  ]);
+
+  const isCurrentSurahTodaySabaq =
+    todaySabaqTarget !== null && todaySabaqTarget.surahId === currentSurah;
 
   return (
     <main
@@ -382,11 +416,18 @@ export function QuranReader({
             </button>
 
             <button
+              id="hifz-today-goal-pill"
               type="button"
               onClick={() => setHifzDrawerOpen(true)}
               className="rounded-full border border-[var(--border)] px-3 py-1 text-xs text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
             >
-              Sabaq · Sabqi · Manzil
+              {isCurrentSurahTodaySabaq && todaySabaqTarget
+                ? `Heute: Ayah ${
+                    todaySabaqTarget.fromAyah === todaySabaqTarget.toAyah
+                      ? todaySabaqTarget.fromAyah
+                      : `${todaySabaqTarget.fromAyah}–${todaySabaqTarget.toAyah}`
+                  } · ${dailyAyahTarget}/Tag`
+                : `Tagesziel: ${dailyAyahTarget} ${dailyAyahTarget === 1 ? "Ayah" : "Ayat"} · Sabaq`}
             </button>
           </div>
         )}
@@ -449,12 +490,19 @@ export function QuranReader({
               playingSurah === currentSurah && playingAyah === verse.verseNumber;
             const isBookmarked = bookmarkedSet.has(verse.verseKey);
             const isRevealed = mode !== "hifz" || !!revealedAyahs[verse.verseKey];
+            const isTodaySabaqAyah =
+              mode === "hifz" &&
+              isCurrentSurahTodaySabaq &&
+              todaySabaqTarget !== null &&
+              verse.verseNumber >= todaySabaqTarget.fromAyah &&
+              verse.verseNumber <= todaySabaqTarget.toAyah;
 
             return (
               <article
                 key={verse.verseKey}
                 data-ayah={verse.verseNumber}
                 data-page={verse.pageNumber}
+                data-sabaq-today={isTodaySabaqAyah ? "true" : undefined}
                 onClick={(e) => handleAyahClick(e, verse)}
                 className="group relative -mx-3 cursor-pointer rounded-xl px-3 py-6 transition-colors duration-150 hover:bg-[var(--highlight-bg)] sm:-mx-5 sm:px-5 sm:py-7"
                 style={{
@@ -469,6 +517,11 @@ export function QuranReader({
                 <div className="mb-3 flex items-center text-[11px] tabular-nums text-[var(--text-subtle)]">
                   <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
                     <span>{verse.verseKey}</span>
+                    {isTodaySabaqAyah && (
+                      <span className="rounded-full bg-[var(--surface)] px-1.5 py-0.25 text-[10px] font-medium text-[var(--text-muted)]">
+                        Heute
+                      </span>
+                    )}
                     {isBookmarked && (
                       <Bookmark className="h-3 w-3 fill-current text-[var(--text)]" />
                     )}
@@ -583,7 +636,7 @@ export function QuranReader({
 
           <p className="mt-6 text-center text-[11px] text-[var(--text-subtle)]">
             {mode === "study" && showTranslation ? `${translationMeta.name} · ` : ""}
-            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.0.7
+            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.0.8
           </p>
         </footer>
       )}

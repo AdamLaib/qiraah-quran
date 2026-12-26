@@ -93,19 +93,25 @@ function formatSurahRange(ids: number[]): { summary: string; detail: string; tar
   };
 }
 
+function formatAyahSpan(fromAyah: number, toAyah: number): string {
+  return fromAyah === toAyah ? `Ayah ${fromAyah}` : `Ayah ${fromAyah}–${toAyah}`;
+}
+
 function formatCustomTarget(target: HifzTarget): { summary: string; detail: string } {
   const ch = getChapterMeta(target.surahId);
   const page = target.page ?? ch.pages[0];
+  const count = Math.max(1, target.toAyah - target.fromAyah + 1);
+  const countLabel = count === 1 ? "1 Ayah" : `${count} Ayat`;
   return {
     summary: `${ch.id}. ${ch.nameSimple}`,
-    detail: `Ayah ${target.fromAyah}–${target.toAyah} · S. ${page}`,
+    detail: `${formatAyahSpan(target.fromAyah, target.toAyah)} (${countLabel}) · S. ${page}`,
   };
 }
 
 /**
  * Pure adaptive Sabaq / Sabqi / Manzil planner.
  * Dynamically recomputes all 3 daily slots whenever the user marks Surahs or Juzs
- * as Memorized ("memorized") or In Progress ("learning").
+ * as Memorized ("memorized") or In Progress ("learning"), using dailyAyahTarget (default 3).
  */
 export function computeAdaptiveHifzPlan(params: {
   memorizedSurahs: Record<number, MemorizationStatus>;
@@ -114,6 +120,7 @@ export function computeAdaptiveHifzPlan(params: {
   manualSabaq: HifzTarget | null;
   manualSabqi: HifzTarget | null;
   manualManzil: HifzTarget | null;
+  dailyAyahTarget?: number; // default 3 ayahs/day
   dayOfWeek?: number; // 0..6 for classic 7-day Manzil cycle
 }): AdaptiveHifzPlan {
   const {
@@ -125,6 +132,7 @@ export function computeAdaptiveHifzPlan(params: {
     manualManzil,
   } = params;
 
+  const dailyGoal = Math.max(1, Math.min(30, Math.round(params.dailyAyahTarget ?? 3)));
   const dayIdx = params.dayOfWeek ?? new Date().getDay(); // 0..6
 
   // 1. Overall progress stats
@@ -148,7 +156,7 @@ export function computeAdaptiveHifzPlan(params: {
 
   // 2. SABAQ (New Lesson):
   // Manual override if valid (not already fully memorized), else first "learning" surah,
-  // else next unmemorized surah in chosen direction.
+  // else next unmemorized surah in chosen direction, chunked by dailyGoal (default 3 Ayat/Tag).
   let sabaqPlan: AdaptiveSlotPlan;
   if (manualSabaq && memorizedSurahs[manualSabaq.surahId] !== "memorized") {
     const fmt = formatCustomTarget(manualSabaq);
@@ -168,7 +176,8 @@ export function computeAdaptiveHifzPlan(params: {
 
     if (chosenId) {
       const ch = getChapterMeta(chosenId);
-      const chunkEnd = Math.min(ch.versesCount, ch.versesCount <= 15 ? ch.versesCount : 10);
+      const chunkEnd = Math.min(ch.versesCount, dailyGoal);
+      const countLabel = chunkEnd === 1 ? "1 Ayah" : `${chunkEnd} Ayat`;
       const target: HifzTarget = {
         surahId: ch.id,
         fromAyah: 1,
@@ -178,10 +187,7 @@ export function computeAdaptiveHifzPlan(params: {
       sabaqPlan = {
         target,
         summary: `${ch.id}. ${ch.nameSimple}`,
-        detail:
-          nextLearning !== undefined
-            ? `In Arbeit · Ayah 1–${chunkEnd} · S. ${ch.pages[0]}`
-            : `Nächste neue Surah · Ayah 1–${chunkEnd} · S. ${ch.pages[0]}`,
+        detail: `${formatAyahSpan(1, chunkEnd)} (${countLabel}) · S. ${ch.pages[0]}`,
         surahIds: [ch.id],
         isAuto: true,
       };

@@ -48,6 +48,7 @@ interface QuranState {
   // Adaptive Sabaq / Sabqi / Manzil + Memorized Overview
   hifzDrawerOpen: boolean;
   hifzDirection: HifzDirection;
+  dailyAyahTarget: number; // configurable daily Sabaq target (default 3, range 1..30)
   memorizedSurahs: Record<number, MemorizationStatus>;
   recentMemorizedOrder: number[];
   manualSabaq: HifzTarget | null;
@@ -98,6 +99,7 @@ interface QuranState {
   // Adaptive Sabaq / Sabqi / Manzil + Memorized Actions
   setHifzDrawerOpen: (open: boolean) => void;
   setHifzDirection: (direction: HifzDirection) => void;
+  setDailyAyahTarget: (count: number) => void;
   setSurahStatus: (surahId: number, status: MemorizationStatus) => void;
   cycleSurahStatus: (surahId: number) => void;
   markJuzMemorized: (juzNumber: number, memorized: boolean) => void;
@@ -156,6 +158,7 @@ export const useQuranStore = create<QuranState>()(
 
       hifzDrawerOpen: false,
       hifzDirection: "backward",
+      dailyAyahTarget: 3,
       memorizedSurahs: {
         1: "memorized",
       },
@@ -305,6 +308,26 @@ export const useQuranStore = create<QuranState>()(
       setHifzDirection: (hifzDirection) =>
         set({ hifzDirection, manualSabaq: null }),
 
+      setDailyAyahTarget: (count) =>
+        set((state) => {
+          const clamped = Math.max(1, Math.min(30, Math.round(count)));
+          let nextManualSabaq = state.manualSabaq;
+          if (nextManualSabaq) {
+            const ch = getChapterMeta(nextManualSabaq.surahId);
+            const fromAyah = Math.max(1, Math.min(ch.versesCount, nextManualSabaq.fromAyah));
+            const toAyah = Math.min(ch.versesCount, fromAyah + clamped - 1);
+            nextManualSabaq = {
+              ...nextManualSabaq,
+              fromAyah,
+              toAyah,
+            };
+          }
+          return {
+            dailyAyahTarget: clamped,
+            manualSabaq: nextManualSabaq,
+          };
+        }),
+
       setSurahStatus: (surahId, status) =>
         set((state) => {
           const next = { ...state.memorizedSurahs };
@@ -409,6 +432,7 @@ export const useQuranStore = create<QuranState>()(
               manualSabaq: state.manualSabaq,
               manualSabqi: state.manualSabqi,
               manualManzil: state.manualManzil,
+              dailyAyahTarget: state.dailyAyahTarget,
             });
             const activeSabaqSurah = plan.sabaq.target?.surahId;
             if (activeSabaqSurah && !nextMemorized[activeSabaqSurah]) {
@@ -431,6 +455,7 @@ export const useQuranStore = create<QuranState>()(
             manualSabaq: state.manualSabaq,
             manualSabqi: state.manualSabqi,
             manualManzil: state.manualManzil,
+            dailyAyahTarget: state.dailyAyahTarget,
           });
           const curTarget = plan.sabaq.target;
           if (!curTarget) return {};
@@ -441,18 +466,28 @@ export const useQuranStore = create<QuranState>()(
           let nextManualSabaq: HifzTarget | null = null;
 
           if (curTarget.toAyah < ch.versesCount) {
-            // Advance chunk within the same long Surah
-            const chunk = Math.max(5, curTarget.toAyah - curTarget.fromAyah + 1);
+            // Advance by the user's configurable dailyAyahTarget within the same Surah
+            const step = Math.max(1, Math.min(30, state.dailyAyahTarget ?? 3));
             const nextFrom = curTarget.toAyah + 1;
-            const nextTo = Math.min(ch.versesCount, nextFrom + chunk - 1);
+            const nextTo = Math.min(ch.versesCount, nextFrom + step - 1);
+            const [startPage, endPage] = ch.pages;
+            const estimatedPage = Math.min(
+              endPage,
+              Math.max(
+                startPage,
+                startPage +
+                  Math.floor(
+                    ((nextFrom - 1) / Math.max(1, ch.versesCount)) *
+                      (endPage - startPage + 1)
+                  )
+              )
+            );
             nextMemorized[ch.id] = "learning";
             nextManualSabaq = {
               surahId: ch.id,
               fromAyah: nextFrom,
               toAyah: nextTo,
-              page: curTarget.page
-                ? Math.min(ch.pages[1], curTarget.page + 1)
-                : ch.pages[0],
+              page: estimatedPage,
             };
           } else {
             // Completed the whole Surah -> mark memorized & push to Sabqi recent stack!
@@ -596,6 +631,7 @@ export const useQuranStore = create<QuranState>()(
         playbackSpeed: state.playbackSpeed,
         bookmarks: state.bookmarks,
         hifzDirection: state.hifzDirection,
+        dailyAyahTarget: state.dailyAyahTarget,
         memorizedSurahs: state.memorizedSurahs,
         recentMemorizedOrder: state.recentMemorizedOrder,
         manualSabaq: state.manualSabaq,
