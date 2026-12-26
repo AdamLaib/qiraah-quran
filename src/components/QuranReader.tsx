@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { Bookmark, ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
+import { Bookmark, ChevronLeft, ChevronRight, Play, RotateCcw } from "lucide-react";
 import { getChapterMeta, TRANSLATIONS } from "@/data/quranMetadata";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { SurahData, VerseData } from "@/types/quran";
@@ -146,11 +146,8 @@ export function QuranReader({
     setActiveAyah(verse.verseNumber, verse.pageNumber);
 
     if (mode === "hifz") {
-      const alreadyRevealed = !!revealedAyahs[verse.verseKey];
+      // Hifz mode: tapping an ayah ONLY reveals/hides it silently (audio starts only via Play button)
       toggleRevealAyah(verse.verseKey);
-      if (!alreadyRevealed) {
-        playAyah(currentSurah, verse.verseNumber, { loop: "inf" });
-      }
       return;
     }
 
@@ -212,7 +209,7 @@ export function QuranReader({
         {mode === "hifz" && (
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
             <div className="inline-flex items-center gap-3 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1 text-xs text-[var(--text-muted)]">
-              <span>Tap any ayah to peek &amp; auto-loop</span>
+              <span>Tippe zum Aufdecken · Audio nur per Play</span>
               {revealedCount > 0 && (
                 <>
                   <span className="h-3 w-px bg-[var(--border-strong)]" />
@@ -222,7 +219,7 @@ export function QuranReader({
                     className="inline-flex items-center gap-1 font-medium text-[var(--text)] hover:opacity-75"
                   >
                     <RotateCcw className="h-3 w-3" />
-                    Mask all ({revealedCount})
+                    Alle verdecken ({revealedCount})
                   </button>
                 </>
               )}
@@ -409,9 +406,24 @@ export function QuranReader({
                   </button>
 
                   {mode === "hifz" && (
-                    <span className="text-[10px] tracking-wide uppercase opacity-60">
-                      {isRevealed ? "Peeking" : "Tap to reveal"}
-                    </span>
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] tracking-wide uppercase opacity-60">
+                        {isRevealed ? "Aufgedeckt" : "Aufdecken"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveAyah(verse.verseNumber, verse.pageNumber);
+                          playAyah(currentSurah, verse.verseNumber, { loop: "inf" });
+                        }}
+                        aria-label={`Ayah ${verse.verseKey} abspielen`}
+                        title="Ayah abspielen (Loop)"
+                        className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                      >
+                        <Play className="ml-0.5 h-2.5 w-2.5 fill-current" />
+                      </button>
+                    </div>
                   )}
                 </div>
 
