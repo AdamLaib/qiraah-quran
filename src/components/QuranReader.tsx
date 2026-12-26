@@ -123,6 +123,7 @@ export function QuranReader({
 
     const target = pendingJumpAyah;
     const raf = window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event("qiraah:keep-topbar"));
       if (target <= 1) {
         window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
       } else {
@@ -582,7 +583,7 @@ export function QuranReader({
 
           <p className="mt-6 text-center text-[11px] text-[var(--text-subtle)]">
             {mode === "study" && showTranslation ? `${translationMeta.name} · ` : ""}
-            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.0.6
+            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.0.7
           </p>
         </footer>
       )}

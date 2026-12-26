@@ -120,32 +120,52 @@ export function QuranAppShell() {
       ? wordHover.target
       : null;
 
-  // Scroll position anchor for zero-jump mode / font / translation switches
-  const anchorRef = useRef<{ ayah: number; top: number } | null>(null);
+  // Scroll position anchor for clean mode / font / translation switches
+  const anchorRef = useRef<{
+    ayah: number;
+    top: number;
+    wasAtTop: boolean;
+    prevMode: string;
+  } | null>(null);
 
   const captureScrollAnchor = useCallback(() => {
-    const ayah = useQuranStore.getState().activeAyah;
+    const st = useQuranStore.getState();
+    const ayah = st.activeAyah;
+    const wasAtTop = (st.mode !== "read" && window.scrollY < 72) || ayah <= 1;
     const el = document.querySelector<HTMLElement>(`[data-ayah="${ayah}"]`);
-    if (el) {
-      anchorRef.current = { ayah, top: el.getBoundingClientRect().top };
-    } else {
-      anchorRef.current = null;
-    }
+    anchorRef.current = {
+      ayah,
+      top: el ? el.getBoundingClientRect().top : 96,
+      wasAtTop,
+      prevMode: st.mode,
+    };
   }, []);
 
-  // Synchronously restore exact active ayah viewport offset after layout changes
+  // Synchronously align viewport after tab/layout changes while keeping TopBar visible
   useLayoutEffect(() => {
     const anchor = anchorRef.current;
     if (!anchor) return;
     anchorRef.current = null;
 
+    window.dispatchEvent(new Event("qiraah:keep-topbar"));
+
+    // When switching tabs at the top of a Surah (or into single-page Mushaf Read mode),
+    // always start cleanly at top=0 so headers and tabs are fully visible (never scrolled down).
+    if (mode === "read" || anchor.wasAtTop) {
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+      return;
+    }
+
     const el = document.querySelector<HTMLElement>(`[data-ayah="${anchor.ayah}"]`);
     if (!el) return;
     const nextTop = el.getBoundingClientRect().top;
-    const delta = nextTop - anchor.top;
-    if (Math.abs(delta) > 1) {
-      window.scrollBy({ top: delta, behavior: "instant" as ScrollBehavior });
-    }
+    // Keep anchored ayah comfortably below the visible TopBar (never clipped under it)
+    const desiredTop =
+      anchor.prevMode === "read"
+        ? 96
+        : Math.max(96, Math.min(window.innerHeight - 160, anchor.top));
+    const targetScrollY = Math.max(0, window.scrollY + (nextTop - desiredTop));
+    window.scrollTo({ top: targetScrollY, behavior: "instant" as ScrollBehavior });
   }, [mode, showTranslation, fontSize]);
 
   // Apply theme attribute immediately on <html> and notify native Android status bar if present

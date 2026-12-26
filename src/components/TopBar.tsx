@@ -35,21 +35,55 @@ export function TopBar({ onBeforeLayoutChange }: TopBarProps) {
 
   const [hidden, setHidden] = useState(false);
   const lastScrollY = useRef(0);
+  const ignoreScrollRef = useRef(false);
+  const ignoreTimerRef = useRef<number | null>(null);
   const chapter = getChapterMeta(currentSurah);
+
+  const pinTopBarBriefly = () => {
+    ignoreScrollRef.current = true;
+    if (ignoreTimerRef.current !== null) {
+      window.clearTimeout(ignoreTimerRef.current);
+    }
+    ignoreTimerRef.current = window.setTimeout(() => {
+      ignoreScrollRef.current = false;
+      ignoreTimerRef.current = null;
+    }, 450);
+    lastScrollY.current = typeof window !== "undefined" ? window.scrollY : 0;
+    setHidden(false);
+  };
 
   useEffect(() => {
     let ticking = false;
+    const onKeepTopBar = () => {
+      ignoreScrollRef.current = true;
+      if (ignoreTimerRef.current !== null) {
+        window.clearTimeout(ignoreTimerRef.current);
+      }
+      ignoreTimerRef.current = window.setTimeout(() => {
+        ignoreScrollRef.current = false;
+        ignoreTimerRef.current = null;
+      }, 450);
+      lastScrollY.current = window.scrollY;
+      setHidden(false);
+    };
+
     const onScroll = () => {
       if (ticking) return;
       ticking = true;
       window.requestAnimationFrame(() => {
         const y = window.scrollY;
-        const delta = y - lastScrollY.current;
-        if (y < 64) {
+        if (ignoreScrollRef.current) {
+          lastScrollY.current = y;
           setHidden(false);
-        } else if (delta > 12) {
+          ticking = false;
+          return;
+        }
+        const delta = y - lastScrollY.current;
+        if (y < 72) {
+          setHidden(false);
+        } else if (delta > 16) {
           setHidden(true);
-        } else if (delta < -8) {
+        } else if (delta < -6) {
           setHidden(false);
         }
         lastScrollY.current = y;
@@ -57,23 +91,36 @@ export function TopBar({ onBeforeLayoutChange }: TopBarProps) {
       });
     };
 
+    window.addEventListener("qiraah:keep-topbar", onKeepTopBar);
     window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    return () => {
+      window.removeEventListener("qiraah:keep-topbar", onKeepTopBar);
+      window.removeEventListener("scroll", onScroll);
+      if (ignoreTimerRef.current !== null) {
+        window.clearTimeout(ignoreTimerRef.current);
+      }
+    };
   }, []);
 
   const handleModeSwitch = (nextMode: ReadingMode) => {
-    if (nextMode === mode) return;
+    if (nextMode === mode) {
+      pinTopBarBriefly();
+      return;
+    }
+    pinTopBarBriefly();
     onBeforeLayoutChange();
     setMode(nextMode);
   };
 
   const handleFontChange = (delta: "inc" | "dec") => {
+    pinTopBarBriefly();
     onBeforeLayoutChange();
     if (delta === "inc") increaseFontSize();
     else decreaseFontSize();
   };
 
   const handleToggleTranslation = () => {
+    pinTopBarBriefly();
     onBeforeLayoutChange();
     toggleTranslation();
   };
