@@ -421,6 +421,10 @@ export function MushafPageReader({
             <ChevronRight className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5" />
           </button>
         </footer>
+
+        <p className="mt-3 text-center text-[10px] text-[var(--text-subtle)]">
+          Tippe auf ein Wort für Wurzel &amp; Zeichen · Wischen zum Blättern · v1.0.5
+        </p>
       </section>
     </main>
   );

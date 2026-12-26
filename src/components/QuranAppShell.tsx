@@ -334,6 +334,15 @@ export function QuranAppShell() {
         verse={visiblePopoverTarget?.verse ?? null}
         anchorRect={visiblePopoverTarget?.rect ?? null}
         onClose={handleClosePopover}
+        onInspectWords={(verse, surahId) =>
+          handleSelectWord({
+            surahId,
+            ayahNumber: verse.verseNumber,
+            verseKey: verse.verseKey,
+            verse,
+            tokenIndex: 0,
+          })
+        }
       />
 
       <TafsirDrawer surahData={surahData} />

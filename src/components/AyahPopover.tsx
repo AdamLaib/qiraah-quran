@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { Bookmark, BookOpenText, Play, Repeat } from "lucide-react";
+import { Bookmark, BookOpenText, Languages, Play, Repeat } from "lucide-react";
 import { getChapterMeta } from "@/data/quranMetadata";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { VerseData } from "@/types/quran";
@@ -10,9 +10,15 @@ interface AyahPopoverProps {
   verse: VerseData | null;
   anchorRect: DOMRect | null;
   onClose: () => void;
+  onInspectWords: (verse: VerseData, surahId: number) => void;
 }
 
-export function AyahPopover({ verse, anchorRect, onClose }: AyahPopoverProps) {
+export function AyahPopover({
+  verse,
+  anchorRect,
+  onClose,
+  onInspectWords,
+}: AyahPopoverProps) {
   const currentSurah = useQuranStore((s) => s.currentSurah);
   const bookmarks = useQuranStore((s) => s.bookmarks);
   const playAyah = useQuranStore((s) => s.playAyah);
@@ -46,7 +52,7 @@ export function AyahPopover({ verse, anchorRect, onClose }: AyahPopoverProps) {
   // Position cleanly above the tapped ayah (or below if near top bar)
   const vw = typeof window !== "undefined" ? window.innerWidth : 1024;
   const centerX = anchorRect.left + anchorRect.width / 2;
-  const clampedX = Math.max(156, Math.min(vw - 156, centerX));
+  const clampedX = Math.max(170, Math.min(vw - 170, centerX));
   const showBelow = anchorRect.top < 118;
   const topY = showBelow ? anchorRect.bottom + 8 : anchorRect.top - 52;
 
@@ -68,6 +74,20 @@ export function AyahPopover({ verse, anchorRect, onClose }: AyahPopoverProps) {
         {verse.verseKey}
       </span>
       <span className="h-4 w-px bg-[var(--border)]" />
+
+      <button
+        id="popover-words-btn"
+        type="button"
+        onClick={() => {
+          onInspectWords(verse, targetSurah);
+          onClose();
+        }}
+        className="flex items-center gap-1.5 rounded-full px-2.5 py-1.5 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface)]"
+        title="Wörter, Wurzeln & Zeichen analysieren"
+      >
+        <Languages className="h-3.5 w-3.5" />
+        <span className="hidden sm:inline">Wörter</span>
+      </button>
 
       <button
         id="popover-play-btn"

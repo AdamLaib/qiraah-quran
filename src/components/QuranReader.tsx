@@ -411,9 +411,16 @@ export function QuranReader({
 
                   {mode === "hifz" && (
                     <div className="flex items-center gap-2">
-                      <span className="text-[10px] tracking-wide uppercase opacity-60">
-                        {isRevealed ? "Aufgedeckt" : "Aufdecken"}
-                      </span>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          toggleRevealAyah(verse.verseKey);
+                        }}
+                        className="rounded-full px-2 py-0.5 text-[10px] tracking-wide uppercase text-[var(--text-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                      >
+                        {isRevealed ? "Verdecken" : "Aufdecken"}
+                      </button>
                       <button
                         type="button"
                         onClick={(e) => {
@@ -444,7 +451,7 @@ export function QuranReader({
                   }`}
                   style={{ fontSize: `${fontSize}px` }}
                 >
-                  {mode === "study"
+                  {mode === "study" || (mode === "hifz" && isRevealed)
                     ? tokenizeUthmaniVerse(verse.textUthmani).map((tok, tokenIdx) => (
                         <span key={`${verse.verseKey}-${tokenIdx}`}>
                           <span
@@ -532,19 +539,7 @@ export function QuranReader({
 
           <p className="mt-6 text-center text-[11px] text-[var(--text-subtle)]">
             {mode === "study" && showTranslation ? `${translationMeta.name} · ` : ""}
-            Uthmani Hafs · Press{" "}
-            <kbd className="rounded border border-[var(--border)] px-1 py-0.5 font-mono text-[10px]">
-              /
-            </kbd>{" "}
-            to jump ·{" "}
-            <kbd className="rounded border border-[var(--border)] px-1 py-0.5 font-mono text-[10px]">
-              1 2 3
-            </kbd>{" "}
-            modes ·{" "}
-            <kbd className="rounded border border-[var(--border)] px-1 py-0.5 font-mono text-[10px]">
-              Space
-            </kbd>{" "}
-            audio
+            Uthmani Hafs · Tippe auf ein Wort für Wurzel &amp; Zeichen · Qira&apos;ah v1.0.5
           </p>
         </footer>
       )}
