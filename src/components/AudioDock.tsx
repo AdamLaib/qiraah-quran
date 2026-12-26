@@ -247,6 +247,19 @@ export function AudioDock({ surahData }: AudioDockProps) {
             return;
           }
           resetLoopIteration();
+          const nextTiming = chapterAudio.timings.find(
+            (t) => t.ayahNumber === playingAyah + 1
+          );
+          if (nextTiming) {
+            naturalSyncAyahRef.current = nextTiming.ayahNumber;
+            setPlayingPosition(playingSurah, nextTiming.ayahNumber);
+            if (audio.currentTime * 1000 < nextTiming.timestampFrom) {
+              audio.currentTime = nextTiming.timestampFrom / 1000;
+            }
+          } else {
+            handleNext();
+          }
+          return;
         }
       }
     }
@@ -272,6 +285,15 @@ export function AudioDock({ surahData }: AudioDockProps) {
         audio.currentTime = activeTiming.timestampFrom / 1000;
         void audio.play().catch(() => {});
         return;
+      }
+      if (loopMode === "3x" && activeTiming) {
+        if (loopIteration < 2) {
+          incrementLoopIteration();
+          audio.currentTime = activeTiming.timestampFrom / 1000;
+          void audio.play().catch(() => {});
+          return;
+        }
+        resetLoopIteration();
       }
       if (playingSurah && playingSurah < 114) {
         navigateTo(playingSurah + 1, 1);
@@ -301,9 +323,7 @@ export function AudioDock({ surahData }: AudioDockProps) {
     handleNext();
   };
 
-  if (!audioActive || !playingSurah || !playingAyah || !chapter) {
-    return <audio ref={audioRef} className="hidden" />;
-  }
+  const showDock = Boolean(audioActive && playingSurah && playingAyah && chapter);
 
   const loopLabel =
     loopMode === "inf"
@@ -326,6 +346,7 @@ export function AudioDock({ surahData }: AudioDockProps) {
         className="hidden"
       />
 
+      {showDock && chapter && playingSurah && playingAyah && (
       <div
         id="audio-dock"
         role="region"
@@ -462,6 +483,7 @@ export function AudioDock({ surahData }: AudioDockProps) {
           <X className="h-3.5 w-3.5" />
         </button>
       </div>
+      )}
     </>
   );
 }

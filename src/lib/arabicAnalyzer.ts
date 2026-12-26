@@ -594,8 +594,25 @@ export function getRootMeaningDe(root: string | undefined): string | null {
 // --- Data Loaders (100% offline morphology + roots, optional online word glosses) ---
 
 const morphCache = new Map<number, Record<string, MorphWordRecord>>();
+const morphInFlight = new Map<number, Promise<Record<string, MorphWordRecord>>>();
 let rootsIndexCache: Record<string, RootIndexEntry> | null = null;
+let rootsInFlight: Promise<Record<string, RootIndexEntry>> | null = null;
 const verseGlossCache = new Map<string, WordGloss[]>();
+const verseGlossInFlight = new Map<string, Promise<WordGloss[]>>();
+
+export function getCachedSurahMorphologySync(
+  surahId: number
+): Record<string, MorphWordRecord> | null {
+  return morphCache.get(surahId) ?? null;
+}
+
+export function getCachedRootsIndexSync(): Record<string, RootIndexEntry> | null {
+  return rootsIndexCache;
+}
+
+export function getCachedVerseWordGlossesSync(verseKey: string): WordGloss[] | null {
+  return verseGlossCache.get(verseKey) ?? null;
+}
 
 export async function loadSurahMorphology(
   surahId: number
@@ -603,58 +620,89 @@ export async function loadSurahMorphology(
   const cached = morphCache.get(surahId);
   if (cached) return cached;
 
-  const res = await fetch(`/data/morph/${surahId}.json`);
-  if (!res.ok) return {};
-  const data = (await res.json()) as Record<string, MorphWordRecord>;
-  morphCache.set(surahId, data);
-  return data;
+  const existing = morphInFlight.get(surahId);
+  if (existing) return existing;
+
+  const req = fetch(`/data/morph/${surahId}.json`)
+    .then(async (res) => {
+      if (!res.ok) return {};
+      const data = (await res.json()) as Record<string, MorphWordRecord>;
+      morphCache.set(surahId, data);
+      return data;
+    })
+    .catch(() => ({}))
+    .finally(() => {
+      morphInFlight.delete(surahId);
+    });
+
+  morphInFlight.set(surahId, req);
+  return req;
 }
 
 export async function loadRootsIndex(): Promise<Record<string, RootIndexEntry>> {
   if (rootsIndexCache) return rootsIndexCache;
-  const res = await fetch("/data/roots-index.json");
-  if (!res.ok) return {};
-  rootsIndexCache = (await res.json()) as Record<string, RootIndexEntry>;
-  return rootsIndexCache;
+  if (rootsInFlight) return rootsInFlight;
+
+  rootsInFlight = fetch("/data/roots-index.json")
+    .then(async (res) => {
+      if (!res.ok) return {};
+      const data = (await res.json()) as Record<string, RootIndexEntry>;
+      rootsIndexCache = data;
+      return data;
+    })
+    .catch(() => ({}))
+    .finally(() => {
+      rootsInFlight = null;
+    });
+
+  return rootsInFlight;
 }
 
 export async function loadVerseWordGlosses(verseKey: string): Promise<WordGloss[]> {
   const cached = verseGlossCache.get(verseKey);
   if (cached) return cached;
 
-  try {
-    const res = await fetch(
-      `https://api.quran.com/api/v4/verses/by_key/${verseKey}?language=en&words=true&word_fields=text_uthmani,location`
-    );
-    if (!res.ok) return [];
-    const json = (await res.json()) as {
-      verse?: {
-        words?: Array<{
-          position: number;
-          char_type_name: string;
-          audio_url?: string | null;
-          translation?: { text?: string };
-          transliteration?: { text?: string };
-        }>;
+  const existing = verseGlossInFlight.get(verseKey);
+  if (existing) return existing;
+
+  const req = fetch(
+    `https://api.quran.com/api/v4/verses/by_key/${verseKey}?language=en&words=true&word_fields=text_uthmani,location`
+  )
+    .then(async (res) => {
+      if (!res.ok) return [];
+      const json = (await res.json()) as {
+        verse?: {
+          words?: Array<{
+            position: number;
+            char_type_name: string;
+            audio_url?: string | null;
+            translation?: { text?: string };
+            transliteration?: { text?: string };
+          }>;
+        };
       };
-    };
 
-    const glosses: WordGloss[] = (json.verse?.words ?? [])
-      .filter((w) => w.char_type_name === "word")
-      .map((w) => ({
-        position: w.position,
-        translation: w.translation?.text ?? "",
-        transliteration: w.transliteration?.text ?? "",
-        audioUrl: w.audio_url
-          ? `https://audio.qurancdn.com/${w.audio_url.replace(/^\/+/, "")}`
-          : null,
-      }));
+      const glosses: WordGloss[] = (json.verse?.words ?? [])
+        .filter((w) => w.char_type_name === "word")
+        .map((w) => ({
+          position: w.position,
+          translation: w.translation?.text ?? "",
+          transliteration: w.transliteration?.text ?? "",
+          audioUrl: w.audio_url
+            ? `https://audio.qurancdn.com/${w.audio_url.replace(/^\/+/, "")}`
+            : null,
+        }));
 
-    verseGlossCache.set(verseKey, glosses);
-    return glosses;
-  } catch {
-    return [];
-  }
+      verseGlossCache.set(verseKey, glosses);
+      return glosses;
+    })
+    .catch(() => [])
+    .finally(() => {
+      verseGlossInFlight.delete(verseKey);
+    });
+
+  verseGlossInFlight.set(verseKey, req);
+  return req;
 }
 
 export function buildWordAudioUrl(

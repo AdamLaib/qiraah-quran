@@ -73,6 +73,16 @@ export function TafsirDrawer({ surahData }: TafsirDrawerProps) {
     };
   }, [tafsirVerseKey, tafsirId]);
 
+  // Lock background page scroll while Tafsir drawer is open
+  useEffect(() => {
+    if (!tafsirVerseKey) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [tafsirVerseKey]);
+
   const loading = !!requestKey && fetchState.key !== requestKey;
   const data = fetchState.key === requestKey ? fetchState.data : null;
   const error = fetchState.key === requestKey ? fetchState.error : null;
@@ -169,7 +179,12 @@ export function TafsirDrawer({ surahData }: TafsirDrawerProps) {
         </div>
 
         {/* Drawer Body */}
-        <div className="flex-1 overflow-y-auto px-5 py-6 sm:px-7">
+        <div
+          className="flex-1 overflow-y-auto overscroll-contain px-5 py-6 sm:px-7"
+          style={{
+            paddingBottom: "calc(1.5rem + env(safe-area-inset-bottom, 0px))",
+          }}
+        >
           {verseContext && (
             <div className="mb-6 border-b border-[var(--border)] pb-5">
               <p

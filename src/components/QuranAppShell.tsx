@@ -6,21 +6,26 @@ import { AyahPopover } from "@/components/AyahPopover";
 import { HifzTrackerDrawer } from "@/components/HifzTrackerDrawer";
 import { MushafPageReader } from "@/components/MushafPageReader";
 import { QuickJumpModal } from "@/components/QuickJumpModal";
-import { QuranReader } from "@/components/QuranReader";
+import { QuranReader, type ClickedWordContext } from "@/components/QuranReader";
 import { TafsirDrawer } from "@/components/TafsirDrawer";
 import { TopBar } from "@/components/TopBar";
 import { WaveFastScroller } from "@/components/WaveFastScroller";
 import {
-  WordInspectorDrawer,
-  type SelectedWordTarget,
-} from "@/components/WordInspectorDrawer";
+  WordHoverPopover,
+  type WordHoverTarget,
+} from "@/components/WordHoverPopover";
+import { loadRootsIndex, loadSurahMorphology } from "@/lib/arabicAnalyzer";
 import { getCachedSurahSync, loadSurah, prefetchSurah } from "@/lib/quranService";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { SurahData, VerseData } from "@/types/quran";
 
+const HOVER_OPEN_DELAY_MS = 110;
+const HOVER_CLOSE_DELAY_MS = 180;
+
 export function QuranAppShell() {
   const currentSurah = useQuranStore((s) => s.currentSurah);
   const activeAyah = useQuranStore((s) => s.activeAyah);
+  const currentPage = useQuranStore((s) => s.currentPage);
   const mode = useQuranStore((s) => s.mode);
   const showTranslation = useQuranStore((s) => s.showTranslation);
   const theme = useQuranStore((s) => s.theme);
@@ -53,26 +58,66 @@ export function QuranAppShell() {
     syncHit ? null : fetchState.key === reqKey ? fetchState.error : null;
   const loading = !surahData && !error;
 
-  // Selected ayah popover state scoped to current surah & mode
+  // Selected ayah popover state scoped to current surah, page & mode (remembers clicked word token)
   const [popoverTarget, setPopoverTarget] = useState<{
     verse: VerseData;
     rect: DOMRect;
     surahId: number;
+    pageNumber: number;
     mode: string;
+    wordContext?: ClickedWordContext;
   } | null>(null);
-
-  // Selected word / Arabic sign inspector drawer state
-  const [selectedWord, setSelectedWord] = useState<SelectedWordTarget | null>(null);
-  const selectedWordRef = useRef<SelectedWordTarget | null>(null);
+  const popoverTargetRef = useRef(popoverTarget);
   useEffect(() => {
-    selectedWordRef.current = selectedWord;
-  }, [selectedWord]);
+    popoverTargetRef.current = popoverTarget;
+  }, [popoverTarget]);
+
+  // Compact floating word hover / pinned popover state
+  const [wordHover, setWordHover] = useState<{
+    target: WordHoverTarget;
+    pageNumber: number;
+  } | null>(null);
+  const wordHoverRef = useRef<WordHoverTarget | null>(null);
+  useEffect(() => {
+    wordHoverRef.current = wordHover?.target ?? null;
+  }, [wordHover]);
+
+  const hoverOpenTimerRef = useRef<number | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const clearHoverTimers = useCallback(() => {
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearHoverTimers();
+    };
+  }, [clearHoverTimers]);
 
   const visiblePopoverTarget =
     popoverTarget &&
-    popoverTarget.surahId === currentSurah &&
-    popoverTarget.mode === mode
+    popoverTarget.mode === mode &&
+    (mode === "read"
+      ? popoverTarget.pageNumber === currentPage
+      : popoverTarget.surahId === currentSurah)
       ? popoverTarget
+      : null;
+
+  const visibleWordHover =
+    wordHover &&
+    wordHover.target.mode === mode &&
+    (mode === "read"
+      ? wordHover.pageNumber === currentPage
+      : wordHover.target.surahId === currentSurah)
+      ? wordHover.target
       : null;
 
   // Scroll position anchor for zero-jump mode / font / translation switches
@@ -128,6 +173,12 @@ export function QuranAppShell() {
     }
   }, []);
 
+  // Background prefetch morphology + roots index for the current Surah (0ms instant hover)
+  useEffect(() => {
+    void loadRootsIndex();
+    void loadSurahMorphology(currentSurah);
+  }, [currentSurah]);
+
   // Expose Android hardware/gesture Back-button hook so Back dismisses overlays before closing the app
   useEffect(() => {
     const win = window as unknown as {
@@ -136,13 +187,15 @@ export function QuranAppShell() {
     win.__qiraahHandleBack = () => {
       const st = useQuranStore.getState();
       if (
-        selectedWordRef.current !== null ||
+        wordHoverRef.current !== null ||
+        popoverTargetRef.current !== null ||
         st.quickJumpOpen ||
         st.tafsirVerseKey ||
         st.hifzDrawerOpen ||
         st.popoverAyah !== null
       ) {
-        setSelectedWord(null);
+        clearHoverTimers();
+        setWordHover(null);
         setPopoverTarget(null);
         st.closeAllOverlays();
         return true;
@@ -152,7 +205,7 @@ export function QuranAppShell() {
     return () => {
       delete win.__qiraahHandleBack;
     };
-  }, []);
+  }, [clearHoverTimers]);
 
   // Load current Surah (L1 memory -> L2 IndexedDB -> static bundle -> API -> fallback)
   useEffect(() => {
@@ -201,7 +254,8 @@ export function QuranAppShell() {
       }
 
       if (e.key === "Escape") {
-        setSelectedWord(null);
+        clearHoverTimers();
+        setWordHover(null);
         setPopoverTarget(null);
         closeAllOverlays();
         return;
@@ -270,6 +324,7 @@ export function QuranAppShell() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
     captureScrollAnchor,
+    clearHoverTimers,
     closeAllOverlays,
     cycleLoopMode,
     playAyah,
@@ -281,28 +336,138 @@ export function QuranAppShell() {
   ]);
 
   const handleSelectAyah = useCallback(
-    (verse: VerseData, rect: DOMRect) => {
+    (verse: VerseData, rect: DOMRect, wordContext?: ClickedWordContext) => {
       const targetSurah = verse.chapterId ?? currentSurah;
-      setSelectedWord(null);
+      clearHoverTimers();
+      setWordHover(null);
       setPopoverAyah(verse.verseNumber);
-      setPopoverTarget({ verse, rect, surahId: targetSurah, mode });
+      setPopoverTarget({
+        verse,
+        rect,
+        surahId: targetSurah,
+        pageNumber: currentPage,
+        mode,
+        wordContext,
+      });
     },
-    [setPopoverAyah, currentSurah, mode]
+    [clearHoverTimers, setPopoverAyah, currentSurah, currentPage, mode]
   );
 
-  const handleSelectWord = useCallback(
-    (target: SelectedWordTarget) => {
+  const handleHoverWordStart = useCallback(
+    (target: Omit<WordHoverTarget, "pinned">) => {
+      clearHoverTimers();
+      // Never hijack an open AyahPopover or an explicitly pinned WordHoverPopover
+      if (popoverTargetRef.current || wordHoverRef.current?.pinned) return;
+
+      hoverOpenTimerRef.current = window.setTimeout(() => {
+        hoverOpenTimerRef.current = null;
+        if (popoverTargetRef.current || wordHoverRef.current?.pinned) return;
+        setWordHover({
+          target: { ...target, pinned: false },
+          pageNumber: useQuranStore.getState().currentPage,
+        });
+      }, HOVER_OPEN_DELAY_MS);
+    },
+    [clearHoverTimers]
+  );
+
+  const handleHoverWordEnd = useCallback(() => {
+    if (hoverOpenTimerRef.current !== null) {
+      window.clearTimeout(hoverOpenTimerRef.current);
+      hoverOpenTimerRef.current = null;
+    }
+    if (wordHoverRef.current?.pinned) return;
+
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+    }
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      if (!wordHoverRef.current?.pinned) {
+        setWordHover(null);
+      }
+    }, HOVER_CLOSE_DELAY_MS);
+  }, []);
+
+  const handlePopoverMouseEnter = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const handlePopoverMouseLeave = useCallback(() => {
+    if (wordHoverRef.current?.pinned) return;
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+    }
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      hoverCloseTimerRef.current = null;
+      if (!wordHoverRef.current?.pinned) {
+        setWordHover(null);
+      }
+    }, HOVER_CLOSE_DELAY_MS);
+  }, []);
+
+  const handlePinWord = useCallback(
+    (target: Omit<WordHoverTarget, "pinned">) => {
+      clearHoverTimers();
       setPopoverTarget(null);
       setPopoverAyah(null);
-      setSelectedWord(target);
+      setWordHover({
+        target: { ...target, pinned: true },
+        pageNumber: useQuranStore.getState().currentPage,
+      });
     },
-    [setPopoverAyah]
+    [clearHoverTimers, setPopoverAyah]
   );
+
+  const handleCloseWordHover = useCallback(() => {
+    clearHoverTimers();
+    setWordHover(null);
+  }, [clearHoverTimers]);
 
   const handleClosePopover = useCallback(() => {
     setPopoverTarget(null);
     setPopoverAyah(null);
   }, [setPopoverAyah]);
+
+  const handleInspectWordsFromPopover = useCallback(
+    (verse: VerseData, surahId: number) => {
+      const savedContext = popoverTargetRef.current?.wordContext;
+      const fallbackRect = popoverTargetRef.current?.rect;
+      let tokenIndex = savedContext?.tokenIndex ?? 0;
+      let anchorRect = savedContext?.wordRect ?? fallbackRect;
+
+      if (!savedContext) {
+        const firstWordEl = document.querySelector<HTMLElement>(
+          `[data-word-token="${verse.verseKey}:1"]`
+        );
+        if (firstWordEl) {
+          const r = firstWordEl.getBoundingClientRect();
+          if (r.top >= 48 && r.bottom <= window.innerHeight - 24) {
+            anchorRect = r;
+          }
+        }
+        tokenIndex = 0;
+      }
+
+      if (!anchorRect) {
+        anchorRect = new DOMRect(window.innerWidth / 2 - 20, 140, 40, 28);
+      }
+
+      handlePinWord({
+        surahId,
+        ayahNumber: verse.verseNumber,
+        verseKey: verse.verseKey,
+        verse,
+        tokenIndex,
+        anchorRect,
+        mode,
+      });
+    },
+    [handlePinWord, mode]
+  );
 
   return (
     <div
@@ -315,7 +480,9 @@ export function QuranAppShell() {
       {mode === "read" ? (
         <MushafPageReader
           onSelectAyah={handleSelectAyah}
-          onSelectWord={handleSelectWord}
+          onHoverWordStart={handleHoverWordStart}
+          onHoverWordEnd={handleHoverWordEnd}
+          onPinWord={handlePinWord}
         />
       ) : (
         <QuranReader
@@ -324,7 +491,9 @@ export function QuranAppShell() {
           error={error}
           onRetry={() => setReloadNonce((n) => n + 1)}
           onSelectAyah={handleSelectAyah}
-          onSelectWord={handleSelectWord}
+          onHoverWordStart={handleHoverWordStart}
+          onHoverWordEnd={handleHoverWordEnd}
+          onPinWord={handlePinWord}
         />
       )}
 
@@ -334,23 +503,20 @@ export function QuranAppShell() {
         verse={visiblePopoverTarget?.verse ?? null}
         anchorRect={visiblePopoverTarget?.rect ?? null}
         onClose={handleClosePopover}
-        onInspectWords={(verse, surahId) =>
-          handleSelectWord({
-            surahId,
-            ayahNumber: verse.verseNumber,
-            verseKey: verse.verseKey,
-            verse,
-            tokenIndex: 0,
-          })
+        onInspectWords={handleInspectWordsFromPopover}
+      />
+
+      <WordHoverPopover
+        target={visibleWordHover}
+        onChangeTarget={(next) =>
+          setWordHover(next ? { target: next, pageNumber: currentPage } : null)
         }
+        onClose={handleCloseWordHover}
+        onPopoverMouseEnter={handlePopoverMouseEnter}
+        onPopoverMouseLeave={handlePopoverMouseLeave}
       />
 
       <TafsirDrawer surahData={surahData} />
-
-      <WordInspectorDrawer
-        selection={selectedWord}
-        onChangeSelection={setSelectedWord}
-      />
 
       <HifzTrackerDrawer />
 

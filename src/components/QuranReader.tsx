@@ -1,12 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef } from "react";
-import { Bookmark, ChevronLeft, ChevronRight, Play, RotateCcw } from "lucide-react";
+import { Bookmark, ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
 import { getChapterMeta, TRANSLATIONS } from "@/data/quranMetadata";
 import { tokenizeUthmaniVerse } from "@/lib/arabicAnalyzer";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { SurahData, VerseData } from "@/types/quran";
-import type { SelectedWordTarget } from "@/components/WordInspectorDrawer";
+import type { WordHoverTarget } from "@/components/WordHoverPopover";
 
 const ARABIC_DIGITS = ["٠", "١", "٢", "٣", "٤", "٥", "٦", "٧", "٨", "٩"];
 
@@ -17,14 +17,27 @@ export function toArabicIndic(num: number): string {
     .join("");
 }
 
+export interface ClickedWordContext {
+  tokenIndex: number;
+  wordRect: DOMRect;
+}
+
 interface QuranReaderProps {
   surahData: SurahData | null;
   loading: boolean;
   error: string | null;
   onRetry: () => void;
-  onSelectAyah: (verse: VerseData, rect: DOMRect) => void;
-  onSelectWord: (target: SelectedWordTarget) => void;
+  onSelectAyah: (
+    verse: VerseData,
+    rect: DOMRect,
+    wordContext?: ClickedWordContext
+  ) => void;
+  onHoverWordStart: (target: Omit<WordHoverTarget, "pinned">) => void;
+  onHoverWordEnd: () => void;
+  onPinWord: (target: Omit<WordHoverTarget, "pinned">) => void;
 }
+
+const LONG_PRESS_MS = 380;
 
 export function QuranReader({
   surahData,
@@ -32,7 +45,9 @@ export function QuranReader({
   error,
   onRetry,
   onSelectAyah,
-  onSelectWord,
+  onHoverWordStart,
+  onHoverWordEnd,
+  onPinWord,
 }: QuranReaderProps) {
   const currentSurah = useQuranStore((s) => s.currentSurah);
   const mode = useQuranStore((s) => s.mode);
@@ -51,7 +66,6 @@ export function QuranReader({
   const setActiveAyah = useQuranStore((s) => s.setActiveAyah);
   const toggleRevealAyah = useQuranStore((s) => s.toggleRevealAyah);
   const clearRevealedAyahs = useQuranStore((s) => s.clearRevealedAyahs);
-  const playAyah = useQuranStore((s) => s.playAyah);
   const navigateTo = useQuranStore((s) => s.navigateTo);
 
   const chapter = getChapterMeta(currentSurah);
@@ -66,6 +80,41 @@ export function QuranReader({
   );
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const touchCooldownRef = useRef(false);
+  const touchCooldownTimerRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressFiredRef = useRef(false);
+
+  const markTouchInteraction = () => {
+    touchCooldownRef.current = true;
+    if (touchCooldownTimerRef.current !== null) {
+      window.clearTimeout(touchCooldownTimerRef.current);
+    }
+    touchCooldownTimerRef.current = window.setTimeout(() => {
+      touchCooldownRef.current = false;
+      touchCooldownTimerRef.current = null;
+    }, 700);
+  };
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+      if (touchCooldownTimerRef.current !== null) {
+        window.clearTimeout(touchCooldownTimerRef.current);
+      }
+    };
+  }, []);
 
   // Scroll to target ayah when jumping via Quick-Jump, Wave Fast-Scroller, or Bookmark
   useEffect(() => {
@@ -145,25 +194,106 @@ export function QuranReader({
     };
   }, [surahData, mode, setActiveAyah]);
 
-  const handleAyahClick = (e: React.MouseEvent<HTMLElement>, verse: VerseData) => {
-    e.stopPropagation();
-    setActiveAyah(verse.verseNumber, verse.pageNumber);
+  const computeClickAnchor = (
+    e: React.MouseEvent<HTMLElement>,
+    wordContext?: ClickedWordContext
+  ): DOMRect => {
+    if (wordContext) return wordContext.wordRect;
+    const elRect = e.currentTarget.getBoundingClientRect();
+    const vh = window.innerHeight;
+    // If clicking a tall ayah whose top is above viewport, anchor cleanly at click point
+    if (elRect.height > vh * 0.55 || elRect.top < 64) {
+      return new DOMRect(e.clientX - 24, e.clientY - 12, 48, 24);
+    }
+    return elRect;
+  };
 
-    if (mode === "hifz") {
-      // Hifz mode: tapping an ayah ONLY reveals/hides it silently (audio starts only via Play button)
-      toggleRevealAyah(verse.verseKey);
+  const handleAyahClick = (
+    e: React.MouseEvent<HTMLElement>,
+    verse: VerseData,
+    wordContext?: ClickedWordContext
+  ) => {
+    e.stopPropagation();
+    if (longPressFiredRef.current) {
+      longPressFiredRef.current = false;
       return;
     }
 
-    const rect = e.currentTarget.getBoundingClientRect();
-    onSelectAyah(verse, rect);
+    setActiveAyah(verse.verseNumber, verse.pageNumber);
+
+    if (mode === "hifz") {
+      const isRevealed = !!revealedAyahs[verse.verseKey];
+      if (!isRevealed) {
+        // Hidden Hifz ayah: first tap ONLY reveals silently (no audio, no popover)
+        toggleRevealAyah(verse.verseKey);
+        return;
+      }
+    }
+
+    const rect = computeClickAnchor(e, wordContext);
+    onSelectAyah(verse, rect, wordContext);
   };
 
-  const handleAyahActionOpen = (e: React.MouseEvent<HTMLElement>, verse: VerseData) => {
-    e.stopPropagation();
-    setActiveAyah(verse.verseNumber, verse.pageNumber);
-    const rect = e.currentTarget.getBoundingClientRect();
-    onSelectAyah(verse, rect);
+  const handleWordMouseEnter = (
+    e: React.MouseEvent<HTMLElement>,
+    verse: VerseData,
+    tokenIdx: number
+  ) => {
+    // Ignore synthetic mouseenter dispatched after a mobile touch tap
+    if (touchCooldownRef.current) return;
+    onHoverWordStart({
+      surahId: currentSurah,
+      ayahNumber: verse.verseNumber,
+      verseKey: verse.verseKey,
+      verse,
+      tokenIndex: tokenIdx,
+      anchorRect: e.currentTarget.getBoundingClientRect(),
+      mode,
+    });
+  };
+
+  const handleWordTouchStart = (
+    e: React.TouchEvent<HTMLElement>,
+    verse: VerseData,
+    tokenIdx: number
+  ) => {
+    markTouchInteraction();
+    longPressFiredRef.current = false;
+    clearLongPress();
+
+    const t = e.touches[0];
+    if (!t) return;
+    const targetEl = e.currentTarget;
+    longPressStartRef.current = { x: t.clientX, y: t.clientY };
+
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressFiredRef.current = true;
+      setActiveAyah(verse.verseNumber, verse.pageNumber);
+      onPinWord({
+        surahId: currentSurah,
+        ayahNumber: verse.verseNumber,
+        verseKey: verse.verseKey,
+        verse,
+        tokenIndex: tokenIdx,
+        anchorRect: targetEl.getBoundingClientRect(),
+        mode,
+      });
+    }, LONG_PRESS_MS);
+  };
+
+  const handleWordTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const start = longPressStartRef.current;
+    const t = e.touches[0];
+    if (!start || !t) return;
+    if (Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) {
+      clearLongPress();
+    }
+  };
+
+  const handleWordTouchEnd = () => {
+    markTouchInteraction();
+    clearLongPress();
   };
 
   const verses = useMemo(() => surahData?.verses ?? [], [surahData]);
@@ -213,7 +343,7 @@ export function QuranReader({
         {mode === "hifz" && (
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
             <div className="inline-flex items-center gap-3 rounded-full border border-[var(--border)] bg-[var(--surface)] px-3.5 py-1 text-xs text-[var(--text-muted)]">
-              <span>Tippe zum Aufdecken · Audio nur per Play</span>
+              <span>Tippe zum Aufdecken · nochmal tippen für Menü</span>
               {revealedCount > 0 && (
                 <>
                   <span className="h-3 w-px bg-[var(--border-strong)]" />
@@ -309,64 +439,6 @@ export function QuranReader({
         </div>
       )}
 
-      {/* READ MODE: Pure continuous flowing Arabic Mushaf text */}
-      {surahData && mode === "read" && (
-        <article
-          dir="rtl"
-          lang="ar"
-          className="quran-arabic text-justify [text-align-last:center] text-[var(--text)]"
-          style={{ fontSize: `${fontSize}px` }}
-        >
-          {verses.map((verse) => {
-            const isSelected = popoverAyah === verse.verseNumber;
-            const isReciting =
-              playingSurah === currentSurah && playingAyah === verse.verseNumber;
-            const isBookmarked = bookmarkedSet.has(verse.verseKey);
-
-            return (
-              <span
-                key={verse.verseKey}
-                data-ayah={verse.verseNumber}
-                role="button"
-                tabIndex={0}
-                onClick={(e) => handleAyahClick(e, verse)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    onSelectAyah(verse, rect);
-                  }
-                }}
-                className="cursor-pointer rounded-md px-1 py-0.5 transition-colors duration-150 hover:bg-[var(--highlight-bg)] focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
-                style={{
-                  backgroundColor: isReciting
-                    ? "var(--playing-bg)"
-                    : isSelected
-                      ? "var(--highlight-bg)"
-                      : undefined,
-                }}
-              >
-                {verse.textUthmani}
-                <span
-                  className="ayah-marker"
-                  style={
-                    isBookmarked || isReciting
-                      ? {
-                          borderColor: "var(--accent)",
-                          color: "var(--text)",
-                        }
-                      : undefined
-                  }
-                  title={`Ayah ${verse.verseKey}`}
-                >
-                  {toArabicIndic(verse.verseNumber)}
-                </span>{" "}
-              </span>
-            );
-          })}
-        </article>
-      )}
-
       {/* STUDY & HIFZ MODES: Pure vertical rhythm with zero persistent button clutter */}
       {surahData && (mode === "study" || mode === "hifz") && (
         <div className="divide-y divide-[var(--border)]">
@@ -392,14 +464,9 @@ export function QuranReader({
                       : undefined,
                 }}
               >
-                {/* Minimal inline verse key indicator (no button rows!) */}
-                <div className="mb-3 flex items-center justify-between text-[11px] tabular-nums text-[var(--text-subtle)]">
-                  <button
-                    type="button"
-                    onClick={(e) => handleAyahActionOpen(e, verse)}
-                    className="inline-flex items-center gap-1.5 rounded-full px-1.5 py-0.5 transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                    title="Ayah actions"
-                  >
+                {/* Whisper-quiet verse key indicator only (no persistent Hifz button clutter) */}
+                <div className="mb-3 flex items-center text-[11px] tabular-nums text-[var(--text-subtle)]">
+                  <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
                     <span>{verse.verseKey}</span>
                     {isBookmarked && (
                       <Bookmark className="h-3 w-3 fill-current text-[var(--text)]" />
@@ -407,35 +474,7 @@ export function QuranReader({
                     {isReciting && (
                       <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-subtle-pulse" />
                     )}
-                  </button>
-
-                  {mode === "hifz" && (
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          toggleRevealAyah(verse.verseKey);
-                        }}
-                        className="rounded-full px-2 py-0.5 text-[10px] tracking-wide uppercase text-[var(--text-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                      >
-                        {isRevealed ? "Verdecken" : "Aufdecken"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setActiveAyah(verse.verseNumber, verse.pageNumber);
-                          playAyah(currentSurah, verse.verseNumber, { loop: "inf" });
-                        }}
-                        aria-label={`Ayah ${verse.verseKey} abspielen`}
-                        title="Ayah abspielen (Loop)"
-                        className="flex h-6 w-6 items-center justify-center rounded-full border border-[var(--border)] text-[var(--text-muted)] transition-colors hover:border-[var(--border-strong)] hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                      >
-                        <Play className="ml-0.5 h-2.5 w-2.5 fill-current" />
-                      </button>
-                    </div>
-                  )}
+                  </span>
                 </div>
 
                 {/* Arabic Uthmani Text */}
@@ -462,27 +501,31 @@ export function QuranReader({
                             }
                             role="button"
                             tabIndex={0}
+                            onMouseEnter={(e) => handleWordMouseEnter(e, verse, tokenIdx)}
+                            onMouseLeave={onHoverWordEnd}
+                            onTouchStart={(e) => handleWordTouchStart(e, verse, tokenIdx)}
+                            onTouchMove={handleWordTouchMove}
+                            onTouchEnd={handleWordTouchEnd}
+                            onTouchCancel={handleWordTouchEnd}
+                            onContextMenu={(e) => {
+                              if (touchCooldownRef.current) {
+                                e.preventDefault();
+                              }
+                            }}
                             onClick={(e) => {
-                              e.stopPropagation();
-                              setActiveAyah(verse.verseNumber, verse.pageNumber);
-                              onSelectWord({
-                                surahId: currentSurah,
-                                ayahNumber: verse.verseNumber,
-                                verseKey: verse.verseKey,
-                                verse,
+                              handleAyahClick(e, verse, {
                                 tokenIndex: tokenIdx,
+                                wordRect: e.currentTarget.getBoundingClientRect(),
                               });
                             }}
                             onKeyDown={(e) => {
                               if (e.key === "Enter" || e.key === " ") {
                                 e.preventDefault();
                                 setActiveAyah(verse.verseNumber, verse.pageNumber);
-                                onSelectWord({
-                                  surahId: currentSurah,
-                                  ayahNumber: verse.verseNumber,
-                                  verseKey: verse.verseKey,
-                                  verse,
+                                const wordRect = e.currentTarget.getBoundingClientRect();
+                                onSelectAyah(verse, wordRect, {
                                   tokenIndex: tokenIdx,
+                                  wordRect,
                                 });
                               }
                             }}
@@ -539,7 +582,7 @@ export function QuranReader({
 
           <p className="mt-6 text-center text-[11px] text-[var(--text-subtle)]">
             {mode === "study" && showTranslation ? `${translationMeta.name} · ` : ""}
-            Uthmani Hafs · Tippe auf ein Wort für Wurzel &amp; Zeichen · Qira&apos;ah v1.0.5
+            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.0.6
           </p>
         </footer>
       )}

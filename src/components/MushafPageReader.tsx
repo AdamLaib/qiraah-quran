@@ -3,7 +3,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { getChapterMeta } from "@/data/quranMetadata";
-import { tokenizeUthmaniVerse } from "@/lib/arabicAnalyzer";
+import {
+  loadRootsIndex,
+  loadSurahMorphology,
+  tokenizeUthmaniVerse,
+} from "@/lib/arabicAnalyzer";
 import {
   getCachedPageSync,
   loadMushafPage,
@@ -11,12 +15,21 @@ import {
 } from "@/lib/quranService";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { MushafPageData, VerseData } from "@/types/quran";
-import { toArabicIndic } from "@/components/QuranReader";
-import type { SelectedWordTarget } from "@/components/WordInspectorDrawer";
+import {
+  toArabicIndic,
+  type ClickedWordContext,
+} from "@/components/QuranReader";
+import type { WordHoverTarget } from "@/components/WordHoverPopover";
 
 interface MushafPageReaderProps {
-  onSelectAyah: (verse: VerseData, rect: DOMRect) => void;
-  onSelectWord: (target: SelectedWordTarget) => void;
+  onSelectAyah: (
+    verse: VerseData,
+    rect: DOMRect,
+    wordContext?: ClickedWordContext
+  ) => void;
+  onHoverWordStart: (target: Omit<WordHoverTarget, "pinned">) => void;
+  onHoverWordEnd: () => void;
+  onPinWord: (target: Omit<WordHoverTarget, "pinned">) => void;
 }
 
 interface SurahGroup {
@@ -25,11 +38,16 @@ interface SurahGroup {
   verses: Array<VerseData & { chapterId: number }>;
 }
 
+const LONG_PRESS_MS = 380;
+
 export function MushafPageReader({
   onSelectAyah,
-  onSelectWord,
+  onHoverWordStart,
+  onHoverWordEnd,
+  onPinWord,
 }: MushafPageReaderProps) {
   const currentPage = useQuranStore((s) => s.currentPage);
+  const currentSurah = useQuranStore((s) => s.currentSurah);
   const reciterId = useQuranStore((s) => s.reciterId);
   const fontSize = useQuranStore((s) => s.fontSize);
   const popoverAyah = useQuranStore((s) => s.popoverAyah);
@@ -57,6 +75,41 @@ export function MushafPageReader({
   const loading = !pageData && !error;
 
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const touchCooldownRef = useRef(false);
+  const touchCooldownTimerRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
+  const longPressFiredRef = useRef(false);
+
+  const markTouchInteraction = () => {
+    touchCooldownRef.current = true;
+    if (touchCooldownTimerRef.current !== null) {
+      window.clearTimeout(touchCooldownTimerRef.current);
+    }
+    touchCooldownTimerRef.current = window.setTimeout(() => {
+      touchCooldownRef.current = false;
+      touchCooldownTimerRef.current = null;
+    }, 700);
+  };
+
+  const clearLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+      }
+      if (touchCooldownTimerRef.current !== null) {
+        window.clearTimeout(touchCooldownTimerRef.current);
+      }
+    };
+  }, []);
 
   // Load current Mushaf page + quietly prefetch adjacent pages for instant page turns
   useEffect(() => {
@@ -66,8 +119,12 @@ export function MushafPageReader({
       .then((data) => {
         if (cancelled) return;
         setFetchState({ key: reqKey, data, error: null });
+        const st = useQuranStore.getState();
+        const hasActiveVerseOnPage = data.verses.some(
+          (v) => v.chapterId === st.currentSurah && v.verseNumber === st.activeAyah
+        );
         const firstVerse = data.verses[0];
-        if (firstVerse) {
+        if (!hasActiveVerseOnPage && firstVerse) {
           syncPageFromReader(currentPage, firstVerse.chapterId, firstVerse.verseNumber);
         }
         prefetchMushafPage(currentPage + 1, reciterId);
@@ -88,9 +145,13 @@ export function MushafPageReader({
     };
   }, [currentPage, reciterId, reqKey, syncPageFromReader]);
 
-  // Reset scroll to top softly on page turn so each Mushaf page opens cleanly at line 1
+  const prevPageRef = useRef<number>(currentPage);
+  // Reset scroll to top only when turning to a different Mushaf page (not on mode switch)
   useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    if (prevPageRef.current !== currentPage) {
+      prevPageRef.current = currentPage;
+      window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+    }
   }, [currentPage]);
 
   // Desktop ArrowLeft (Next page, RTL Mushaf) / ArrowRight (Prev page)
@@ -136,6 +197,19 @@ export function MushafPageReader({
     return out;
   }, [pageData]);
 
+  // Background prefetch roots index + morphology for every Surah on the visible Mushaf page (0ms hover)
+  useEffect(() => {
+    if (groups.length === 0) return;
+    void loadRootsIndex();
+    const seen = new Set<number>();
+    for (const g of groups) {
+      if (!seen.has(g.chapterId)) {
+        seen.add(g.chapterId);
+        void loadSurahMorphology(g.chapterId);
+      }
+    }
+  }, [groups]);
+
   const bookmarkedSet = useMemo(
     () => new Set(bookmarks.map((b) => b.verseKey)),
     [bookmarks]
@@ -150,12 +224,14 @@ export function MushafPageReader({
 
   // Natural horizontal swipe for RTL Mushaf page turning
   const handleTouchStart = (e: React.TouchEvent) => {
+    markTouchInteraction();
     const t = e.touches[0];
     if (!t) return;
     touchStartRef.current = { x: t.clientX, y: t.clientY };
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
+    markTouchInteraction();
     const start = touchStartRef.current;
     touchStartRef.current = null;
     if (!start) return;
@@ -171,6 +247,68 @@ export function MushafPageReader({
     } else if (dx < 0 && currentPage > 1) {
       navigateToPage(currentPage - 1);
     }
+  };
+
+  const handleWordMouseEnter = (
+    e: React.MouseEvent<HTMLElement>,
+    verse: VerseData & { chapterId: number },
+    tokenIdx: number
+  ) => {
+    if (touchCooldownRef.current) return;
+    onHoverWordStart({
+      surahId: verse.chapterId,
+      ayahNumber: verse.verseNumber,
+      verseKey: verse.verseKey,
+      verse,
+      tokenIndex: tokenIdx,
+      anchorRect: e.currentTarget.getBoundingClientRect(),
+      mode: "read",
+    });
+  };
+
+  const handleWordTouchStart = (
+    e: React.TouchEvent<HTMLElement>,
+    verse: VerseData & { chapterId: number },
+    tokenIdx: number
+  ) => {
+    markTouchInteraction();
+    longPressFiredRef.current = false;
+    clearLongPress();
+
+    const t = e.touches[0];
+    if (!t) return;
+    const targetEl = e.currentTarget;
+    longPressStartRef.current = { x: t.clientX, y: t.clientY };
+
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressFiredRef.current = true;
+      touchStartRef.current = null; // Suppress page swipe after long-press
+      syncPageFromReader(currentPage, verse.chapterId, verse.verseNumber);
+      onPinWord({
+        surahId: verse.chapterId,
+        ayahNumber: verse.verseNumber,
+        verseKey: verse.verseKey,
+        verse,
+        tokenIndex: tokenIdx,
+        anchorRect: targetEl.getBoundingClientRect(),
+        mode: "read",
+      });
+    }, LONG_PRESS_MS);
+  };
+
+  const handleWordTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const start = longPressStartRef.current;
+    const t = e.touches[0];
+    if (!start || !t) return;
+    if (Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) {
+      clearLongPress();
+    }
+  };
+
+  const handleWordTouchEnd = () => {
+    markTouchInteraction();
+    clearLongPress();
   };
 
   return (
@@ -279,7 +417,7 @@ export function MushafPageReader({
                         playingAyah === verse.verseNumber;
                       const isSelected =
                         popoverAyah === verse.verseNumber &&
-                        useQuranStore.getState().currentSurah === verse.chapterId;
+                        currentSurah === verse.chapterId;
                       const isBookmarked = bookmarkedSet.has(verse.verseKey);
                       const tokens = tokenizeUthmaniVerse(verse.textUthmani);
 
@@ -307,19 +445,32 @@ export function MushafPageReader({
                                 }
                                 role="button"
                                 tabIndex={0}
+                                onMouseEnter={(e) => handleWordMouseEnter(e, verse, tokenIdx)}
+                                onMouseLeave={onHoverWordEnd}
+                                onTouchStart={(e) => handleWordTouchStart(e, verse, tokenIdx)}
+                                onTouchMove={handleWordTouchMove}
+                                onTouchEnd={handleWordTouchEnd}
+                                onTouchCancel={handleWordTouchEnd}
+                                onContextMenu={(e) => {
+                                  if (touchCooldownRef.current) {
+                                    e.preventDefault();
+                                  }
+                                }}
                                 onClick={(e) => {
                                   e.stopPropagation();
+                                  if (longPressFiredRef.current) {
+                                    longPressFiredRef.current = false;
+                                    return;
+                                  }
                                   syncPageFromReader(
                                     currentPage,
                                     verse.chapterId,
                                     verse.verseNumber
                                   );
-                                  onSelectWord({
-                                    surahId: verse.chapterId,
-                                    ayahNumber: verse.verseNumber,
-                                    verseKey: verse.verseKey,
-                                    verse,
+                                  const wordRect = e.currentTarget.getBoundingClientRect();
+                                  onSelectAyah(verse, wordRect, {
                                     tokenIndex: tokenIdx,
+                                    wordRect,
                                   });
                                 }}
                                 onKeyDown={(e) => {
@@ -330,12 +481,10 @@ export function MushafPageReader({
                                       verse.chapterId,
                                       verse.verseNumber
                                     );
-                                    onSelectWord({
-                                      surahId: verse.chapterId,
-                                      ayahNumber: verse.verseNumber,
-                                      verseKey: verse.verseKey,
-                                      verse,
+                                    const wordRect = e.currentTarget.getBoundingClientRect();
+                                    onSelectAyah(verse, wordRect, {
                                       tokenIndex: tokenIdx,
+                                      wordRect,
                                     });
                                   }
                                 }}
@@ -423,7 +572,7 @@ export function MushafPageReader({
         </footer>
 
         <p className="mt-3 text-center text-[10px] text-[var(--text-subtle)]">
-          Tippe auf ein Wort für Wurzel &amp; Zeichen · Wischen zum Blättern · v1.0.5
+          Hover/Tippen für Wort-Wurzel &amp; Menü · Wischen zum Blättern · Qira&apos;ah v1.0.6
         </p>
       </section>
     </main>

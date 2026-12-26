@@ -374,9 +374,11 @@ async function fetchPageFromQuranApi(
   pageNumber: number,
   reciterId: number
 ): Promise<MushafPageData> {
+  const reciterMeta = RECITERS.find((r) => r.id === reciterId);
+  const apiAudioId = reciterMeta?.playbackMode === "chapter" ? 6 : reciterId;
   const url =
     `${QURAN_API_BASE}/verses/by_page/${pageNumber}` +
-    `?language=en&words=false&audio=${reciterId}&fields=text_uthmani,verse_key,chapter_id,page_number,juz_number,hizb_number&per_page=50`;
+    `?language=en&words=false&audio=${apiAudioId}&fields=text_uthmani,verse_key,chapter_id,page_number,juz_number,hizb_number&per_page=50`;
   const res = await fetch(url);
   if (!res.ok) throw new Error(`Mushaf Page API HTTP ${res.status}`);
   const json = (await res.json()) as { verses?: QuranApiPageVerse[] };
