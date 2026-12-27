@@ -8,6 +8,7 @@ import {
   loadSurahMorphology,
   tokenizeUthmaniVerse,
 } from "@/lib/arabicAnalyzer";
+import { triggerHapticTick } from "@/lib/haptics";
 import {
   getCachedPageSync,
   loadMushafPage,
@@ -66,6 +67,7 @@ export function MushafPageReader({
     data: MushafPageData | null;
     error: string | null;
   }>({ key: "", data: null, error: null });
+  const [swipeDragX, setSwipeDragX] = useState(0);
 
   const syncHit = getCachedPageSync(currentPage);
   const pageData =
@@ -74,7 +76,12 @@ export function MushafPageReader({
     syncHit ? null : fetchState.key === reqKey ? fetchState.error : null;
   const loading = !pageData && !error;
 
-  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const touchStartRef = useRef<{
+    x: number;
+    y: number;
+    locked: "h" | "v" | null;
+    crossed: boolean;
+  } | null>(null);
   const touchCooldownRef = useRef(false);
   const touchCooldownTimerRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
@@ -222,18 +229,48 @@ export function MushafPageReader({
       .join(" · ");
   }, [groups]);
 
-  // Natural horizontal swipe for RTL Mushaf page turning
+  // Natural horizontal swipe with live damped elastic feedback for RTL Mushaf page turning
   const handleTouchStart = (e: React.TouchEvent) => {
     markTouchInteraction();
     const t = e.touches[0];
     if (!t) return;
-    touchStartRef.current = { x: t.clientX, y: t.clientY };
+    touchStartRef.current = { x: t.clientX, y: t.clientY, locked: null, crossed: false };
+  };
+
+  const handleTouchMove = (e: React.TouchEvent) => {
+    const start = touchStartRef.current;
+    const t = e.touches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (!start.locked) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+        start.locked = "v";
+        return;
+      }
+      if (Math.abs(dx) > 16 && Math.abs(dx) > Math.abs(dy) * 1.4) {
+        start.locked = "h";
+      } else {
+        return;
+      }
+    }
+    if (start.locked === "h") {
+      const canTurn = (dx > 0 && currentPage < 604) || (dx < 0 && currentPage > 1);
+      const damp = canTurn ? 0.36 : 0.12;
+      const clamped = Math.max(-54, Math.min(54, dx * damp));
+      if (canTurn && Math.abs(dx) >= 56 && !start.crossed) {
+        start.crossed = true;
+        triggerHapticTick(6);
+      }
+      setSwipeDragX(clamped);
+    }
   };
 
   const handleTouchEnd = (e: React.TouchEvent) => {
     markTouchInteraction();
     const start = touchStartRef.current;
     touchStartRef.current = null;
+    setSwipeDragX(0);
     if (!start) return;
     const t = e.changedTouches[0];
     if (!t) return;
@@ -247,6 +284,11 @@ export function MushafPageReader({
     } else if (dx < 0 && currentPage > 1) {
       navigateToPage(currentPage - 1);
     }
+  };
+
+  const handleTouchCancel = () => {
+    touchStartRef.current = null;
+    setSwipeDragX(0);
   };
 
   const handleWordMouseEnter = (
@@ -284,6 +326,7 @@ export function MushafPageReader({
       longPressTimerRef.current = null;
       longPressFiredRef.current = true;
       touchStartRef.current = null; // Suppress page swipe after long-press
+      setSwipeDragX(0);
       syncPageFromReader(currentPage, verse.chapterId, verse.verseNumber);
       onPinWord({
         surahId: verse.chapterId,
@@ -311,13 +354,38 @@ export function MushafPageReader({
     clearLongPress();
   };
 
+  const peekTargetPage =
+    swipeDragX > 14 && currentPage < 604
+      ? currentPage + 1
+      : swipeDragX < -14 && currentPage > 1
+        ? currentPage - 1
+        : null;
+
   return (
     <main
       id="mushaf-page-reader"
       onTouchStart={handleTouchStart}
+      onTouchMove={handleTouchMove}
       onTouchEnd={handleTouchEnd}
-      className="mx-auto flex min-h-dvh w-full max-w-[760px] flex-col justify-between px-4 pt-18 pb-24 sm:px-10 sm:pt-22"
+      onTouchCancel={handleTouchCancel}
+      className="relative mx-auto flex min-h-dvh w-full max-w-[760px] flex-col justify-between px-4 pt-18 pb-24 sm:px-10 sm:pt-22"
     >
+      {/* Subtle Elastic Page-Turn Edge Peek Pill */}
+      {peekTargetPage !== null && (
+        <div
+          aria-hidden="true"
+          className={`pointer-events-none fixed top-1/2 z-30 -translate-y-1/2 rounded-full border border-[var(--border-strong)] bg-[var(--surface-elevated)] px-3 py-1.5 text-[11px] font-medium tabular-nums text-[var(--text)] ${
+            swipeDragX > 0 ? "left-3" : "right-3"
+          }`}
+          style={{
+            boxShadow: "var(--shadow-md)",
+            opacity: Math.min(1, Math.abs(swipeDragX) / 28),
+          }}
+        >
+          {swipeDragX > 0 ? `← Seite ${peekTargetPage}` : `Seite ${peekTargetPage} →`}
+        </div>
+      )}
+
       {/* Mushaf Sheet */}
       <section
         key={currentPage}
@@ -325,6 +393,12 @@ export function MushafPageReader({
         className="animate-page-turn flex flex-1 flex-col justify-between rounded-2xl px-4 py-5 sm:border sm:border-[var(--border)] sm:px-10 sm:py-8"
         style={{
           backgroundColor: "var(--bg)",
+          transform:
+            swipeDragX !== 0 ? `translate3d(${swipeDragX}px, 0, 0)` : undefined,
+          transition:
+            swipeDragX !== 0
+              ? "none"
+              : "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
       >
         {/* Whisper-quiet Mushaf Running Header */}
@@ -590,7 +664,7 @@ export function MushafPageReader({
         </footer>
 
         <p className="mt-3 text-center text-[10px] text-[var(--text-subtle)]">
-          Hover/Tippen für Wort-Wurzel &amp; Menü · Wischen zum Blättern · Qira&apos;ah v1.0.9
+          Hover/Tippen für Wort-Wurzel &amp; Menü · Wischen zum Blättern · Qira&apos;ah v1.1.0
         </p>
       </section>
     </main>

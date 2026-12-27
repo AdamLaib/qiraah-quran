@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { CHAPTERS, getChapterMeta, getSurahsForJuz, JUZS } from "@/data/quranMetadata";
+import { triggerHapticTick } from "@/lib/haptics";
 import { computeAdaptiveHifzPlan } from "@/lib/hifzPlanner";
 import { getTodayIso, useQuranStore } from "@/store/useQuranStore";
 import type { HifzSlotType, HifzTarget, MemorizationStatus } from "@/types/quran";
@@ -80,6 +81,7 @@ function HifzTrackerSheet() {
   const markJuzMemorized = useQuranStore((s) => s.markJuzMemorized);
   const setHifzSlotOverride = useQuranStore((s) => s.setHifzSlotOverride);
   const toggleDailySlot = useQuranStore((s) => s.toggleDailySlot);
+  const toggleDailySlotSurah = useQuranStore((s) => s.toggleDailySlotSurah);
   const completeAndAdvanceSabaq = useQuranStore((s) => s.completeAndAdvanceSabaq);
   const navigateTo = useQuranStore((s) => s.navigateTo);
   const navigateToPage = useQuranStore((s) => s.navigateToPage);
@@ -91,7 +93,24 @@ function HifzTrackerSheet() {
   const [surahSearch, setSurahSearch] = useState("");
   const [editingSlot, setEditingSlot] = useState<HifzSlotType | null>(null);
   const [draftTarget, setDraftTarget] = useState<HifzTarget | null>(null);
+  const [inspectedSurahBySlot, setInspectedSurahBySlot] = useState<
+    Partial<Record<HifzSlotType, number | null>>
+  >({});
+  const [expandedSurahList, setExpandedSurahList] = useState<
+    Partial<Record<HifzSlotType, boolean>>
+  >({});
+  const [cardDrag, setCardDrag] = useState<{ slot: HifzSlotType; dx: number } | null>(null);
+  const [drawerDragX, setDrawerDragX] = useState(0);
+
   const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const cardTouchRef = useRef<{
+    slot: HifzSlotType;
+    x: number;
+    y: number;
+    locked: "h" | "v" | null;
+    crossed: boolean;
+  } | null>(null);
+  const drawerTouchRef = useRef<{ x: number; y: number; locked: "h" | "v" | null } | null>(null);
 
   // Lock background page scroll while sheet is open (essential on mobile phones)
   useEffect(() => {
@@ -135,7 +154,13 @@ function HifzTrackerSheet() {
   const todayState =
     dailyHifz.date === today
       ? dailyHifz
-      : { date: today, sabaqDone: false, sabqiDone: false, manzilDone: false };
+      : {
+          date: today,
+          sabaqDone: false,
+          sabqiDone: false,
+          manzilDone: false,
+          checkedSurahs: {},
+        };
 
   const completedToday =
     (todayState.sabaqDone ? 1 : 0) +
@@ -260,6 +285,58 @@ function HifzTrackerSheet() {
     );
   };
 
+  const openSingleSurahFromSlot = (slot: HifzSlotType, surahId: number) => {
+    const ch = getChapterMeta(surahId);
+    if (slot === "manzil") {
+      setMode("read");
+      navigateToPage(ch.pages[0]);
+    } else {
+      setMode("hifz");
+      navigateTo(ch.id, 1, ch.pages[0]);
+    }
+    setOpen(false);
+  };
+
+  const handleDrawerTouchStart = (e: React.TouchEvent<HTMLElement>) => {
+    const t = e.touches[0];
+    if (!t) return;
+    drawerTouchRef.current = { x: t.clientX, y: t.clientY, locked: null };
+  };
+
+  const handleDrawerTouchMove = (e: React.TouchEvent<HTMLElement>) => {
+    const start = drawerTouchRef.current;
+    const t = e.touches[0];
+    if (!start || !t) return;
+    const dx = t.clientX - start.x;
+    const dy = t.clientY - start.y;
+    if (!start.locked) {
+      if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+        start.locked = "v";
+        return;
+      }
+      if (dx > 18 && dx > Math.abs(dy) * 1.6) {
+        start.locked = "h";
+      } else {
+        return;
+      }
+    }
+    if (start.locked === "h") {
+      setDrawerDragX(Math.max(0, Math.min(220, dx * 0.82)));
+    }
+  };
+
+  const handleDrawerTouchEnd = () => {
+    const start = drawerTouchRef.current;
+    drawerTouchRef.current = null;
+    if (start?.locked === "h" && drawerDragX > 88) {
+      triggerHapticTick(6);
+      setDrawerDragX(0);
+      setOpen(false);
+      return;
+    }
+    setDrawerDragX(0);
+  };
+
   return (
     <div
       id="hifz-drawer-backdrop"
@@ -277,17 +354,23 @@ function HifzTrackerSheet() {
       <aside
         id="hifz-drawer"
         onClick={(e) => e.stopPropagation()}
+        onTouchStart={handleDrawerTouchStart}
+        onTouchMove={handleDrawerTouchMove}
+        onTouchEnd={handleDrawerTouchEnd}
+        onTouchCancel={handleDrawerTouchEnd}
         className="flex h-[100dvh] w-full max-w-full flex-col bg-[var(--bg)] sm:max-w-md sm:border-l sm:border-[var(--border-strong)]"
         style={{
           boxShadow: "var(--shadow-lg)",
           paddingTop: "env(safe-area-inset-top, 0px)",
+          transform: drawerDragX > 0 ? `translate3d(${drawerDragX}px, 0, 0)` : undefined,
+          transition: drawerDragX > 0 ? "none" : "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
       >
         {/* Mobile-safe Header */}
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="text-[10px] font-medium tracking-[0.12em] uppercase text-[var(--text-subtle)]">
-              Hifz Plan · v1.0.9
+              Hifz Plan · v1.1.0
             </div>
             <h2 className="truncate text-base font-semibold tracking-[-0.01em] text-[var(--text)]">
               Sabaq · Sabqi · Manzil
@@ -460,133 +543,407 @@ function HifzTrackerSheet() {
                 </div>
               </section>
 
-              {/* 3 Mobile-Optimized Cards */}
+              {/* 3 Mobile-Optimized Cards with Swipe-Right-to-Complete & Interactive Surah List */}
               <div className="space-y-3">
                 {SLOT_META.map((slot) => {
                   const slotPlan = plan[slot.id];
                   const done = isSlotDone(slot.id);
                   const isEditing = editingSlot === slot.id && draftTarget;
+                  const dragDx = cardDrag?.slot === slot.id ? cardDrag.dx : 0;
+
+                  const surahIds = slotPlan.surahIds;
+                  const checkedMap = todayState.checkedSurahs ?? {};
+                  const checkedInSlot = surahIds.filter(
+                    (id) => done || !!checkedMap[`${slot.id}:${id}`]
+                  ).length;
+
+                  const isExpanded = !!expandedSurahList[slot.id];
+                  const visibleSurahIds =
+                    surahIds.length > 8 && !isExpanded ? surahIds.slice(0, 8) : surahIds;
+                  const hiddenSurahCount = Math.max(0, surahIds.length - visibleSurahIds.length);
+                  const inspectedId = inspectedSurahBySlot[slot.id] ?? null;
+                  const inspectedChapter =
+                    inspectedId && surahIds.includes(inspectedId)
+                      ? getChapterMeta(inspectedId)
+                      : null;
 
                   return (
-                    <section
+                    <div
                       key={slot.id}
-                      id={`hifz-card-${slot.id}`}
-                      className="rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4"
+                      className="relative overflow-hidden rounded-2xl"
                     >
-                      {/* Top Row: Large Checkbox + Title + Auto/Edit */}
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="flex min-w-0 items-center gap-3">
-                          <button
-                            id={`hifz-check-${slot.id}`}
-                            type="button"
-                            onClick={() => toggleDailySlot(slot.id)}
-                            aria-pressed={done}
-                            aria-label={`${slot.title} als erledigt markieren`}
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors"
-                            style={{
-                              borderColor: done ? "var(--accent)" : "var(--border-strong)",
-                              backgroundColor: done ? "var(--accent)" : "transparent",
-                              color: done ? "var(--accent-fg)" : "transparent",
-                            }}
-                          >
-                            <Check className="h-4 w-4" />
-                          </button>
+                      {/* Subtle swipe-right action backdrop */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 flex items-center justify-start rounded-2xl bg-[var(--surface)] px-4 text-xs font-medium text-[var(--text)]"
+                        style={{
+                          opacity: dragDx > 10 ? Math.min(1, dragDx / 54) : 0,
+                        }}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Check className="h-3.5 w-3.5" />
+                          <span>{done ? "Als offen markieren" : "Erledigt ✓"}</span>
+                        </span>
+                      </div>
 
-                          <div className="min-w-0">
-                            <div className="flex items-baseline gap-2">
-                              <span
-                                className={`text-sm font-semibold ${
-                                  done
-                                    ? "line-through text-[var(--text-subtle)]"
-                                    : "text-[var(--text)]"
-                                }`}
-                              >
-                                {slot.title}
-                              </span>
-                              <span
-                                className="quran-arabic-compact text-sm text-[var(--text-subtle)]"
-                                lang="ar"
-                              >
-                                {slot.arabic}
-                              </span>
+                      <section
+                        id={`hifz-card-${slot.id}`}
+                        onTouchStart={(e) => {
+                          if (isEditing) return;
+                          e.stopPropagation();
+                          const t = e.touches[0];
+                          if (!t) return;
+                          cardTouchRef.current = {
+                            slot: slot.id,
+                            x: t.clientX,
+                            y: t.clientY,
+                            locked: null,
+                            crossed: false,
+                          };
+                        }}
+                        onTouchMove={(e) => {
+                          const start = cardTouchRef.current;
+                          if (!start || start.slot !== slot.id) return;
+                          e.stopPropagation();
+                          const t = e.touches[0];
+                          if (!t) return;
+                          const dx = t.clientX - start.x;
+                          const dy = t.clientY - start.y;
+                          if (!start.locked) {
+                            if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+                              start.locked = "v";
+                              return;
+                            }
+                            if (dx > 16 && dx > Math.abs(dy) * 1.6) {
+                              start.locked = "h";
+                            } else {
+                              return;
+                            }
+                          }
+                          if (start.locked === "h") {
+                            const damped = Math.max(0, Math.min(86, dx * 0.58));
+                            if (damped >= 56 && !start.crossed) {
+                              start.crossed = true;
+                              triggerHapticTick(6);
+                            }
+                            setCardDrag({ slot: slot.id, dx: damped });
+                          }
+                        }}
+                        onTouchEnd={(e) => {
+                          const start = cardTouchRef.current;
+                          if (!start || start.slot !== slot.id) return;
+                          e.stopPropagation();
+                          cardTouchRef.current = null;
+                          if (start.locked === "h" && dragDx >= 56) {
+                            toggleDailySlot(slot.id);
+                          }
+                          setCardDrag(null);
+                        }}
+                        onTouchCancel={() => {
+                          cardTouchRef.current = null;
+                          setCardDrag(null);
+                        }}
+                        className="relative rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)] p-4"
+                        style={{
+                          transform:
+                            dragDx > 0 ? `translate3d(${dragDx}px, 0, 0)` : undefined,
+                          transition:
+                            dragDx > 0
+                              ? "none"
+                              : "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
+                        }}
+                      >
+                        {/* Top Row: Large Checkbox + Title + Auto/Edit */}
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-3">
+                            <button
+                              id={`hifz-check-${slot.id}`}
+                              type="button"
+                              onClick={() => {
+                                triggerHapticTick(5);
+                                toggleDailySlot(slot.id);
+                              }}
+                              aria-pressed={done}
+                              aria-label={`${slot.title} als erledigt markieren`}
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-colors"
+                              style={{
+                                borderColor: done ? "var(--accent)" : "var(--border-strong)",
+                                backgroundColor: done ? "var(--accent)" : "transparent",
+                                color: done ? "var(--accent-fg)" : "transparent",
+                              }}
+                            >
+                              <Check className="h-4 w-4" />
+                            </button>
+
+                            <div className="min-w-0">
+                              <div className="flex items-baseline gap-2">
+                                <span
+                                  className={`text-sm font-semibold ${
+                                    done
+                                      ? "line-through text-[var(--text-subtle)]"
+                                      : "text-[var(--text)]"
+                                  }`}
+                                >
+                                  {slot.title}
+                                </span>
+                                <span
+                                  className="quran-arabic-compact text-sm text-[var(--text-subtle)]"
+                                  lang="ar"
+                                >
+                                  {slot.arabic}
+                                </span>
+                                {surahIds.length > 1 && (
+                                  <span className="text-[10px] font-medium tabular-nums text-[var(--text-subtle)]">
+                                    {checkedInSlot}/{surahIds.length}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="truncate text-[11px] text-[var(--text-subtle)]">
+                                {slot.subtitle}
+                              </p>
                             </div>
-                            <p className="truncate text-[11px] text-[var(--text-subtle)]">
-                              {slot.subtitle}
-                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1">
+                            {!slotPlan.isAuto && (
+                              <button
+                                type="button"
+                                onClick={() => setHifzSlotOverride(slot.id, null)}
+                                title="Zurück zu automatischer Anpassung"
+                                className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--surface)] px-2 text-[10px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                              >
+                                <RotateCcw className="h-3 w-3" />
+                                <span>Auto</span>
+                              </button>
+                            )}
+                            <button
+                              id={`hifz-edit-${slot.id}`}
+                              type="button"
+                              onClick={() => startEditing(slot.id)}
+                              aria-label={`${slot.title} anpassen`}
+                              className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-subtle)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                            >
+                              <Edit3 className="h-4 w-4" />
+                            </button>
                           </div>
                         </div>
 
-                        <div className="flex shrink-0 items-center gap-1">
-                          {!slotPlan.isAuto && (
-                            <button
-                              type="button"
-                              onClick={() => setHifzSlotOverride(slot.id, null)}
-                              title="Zurück zu automatischer Anpassung"
-                              className="inline-flex h-8 items-center gap-1 rounded-full bg-[var(--surface)] px-2 text-[10px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                              <span>Auto</span>
-                            </button>
-                          )}
-                          <button
-                            id={`hifz-edit-${slot.id}`}
-                            type="button"
-                            onClick={() => startEditing(slot.id)}
-                            aria-label={`${slot.title} anpassen`}
-                            className="flex h-8 w-8 items-center justify-center rounded-full text-[var(--text-subtle)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                          >
-                            <Edit3 className="h-4 w-4" />
-                          </button>
-                        </div>
-                      </div>
+                        {/* Middle Row: Clear Full-Width Target Summary + Explicit Multi-Surah Chips */}
+                        <div className="mt-3 rounded-xl bg-[var(--surface)] px-3.5 py-2.5">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <div className="text-sm font-medium text-[var(--text)]">
+                              {slotPlan.summary}
+                            </div>
+                          </div>
+                          <div className="mt-0.5 text-xs tabular-nums text-[var(--text-muted)]">
+                            {slotPlan.detail}
+                          </div>
 
-                      {/* Middle Row: Clear Full-Width Target Summary */}
-                      <div className="mt-3 rounded-xl bg-[var(--surface)] px-3.5 py-2.5">
-                        <div className="text-sm font-medium text-[var(--text)]">
-                          {slotPlan.summary}
-                        </div>
-                        <div className="mt-0.5 text-xs tabular-nums text-[var(--text-muted)]">
-                          {slotPlan.detail}
-                        </div>
-                      </div>
+                          {/* Explicit Surah Breakdown for Multi-Surah Slots (e.g. all 6 Surahs visible!) */}
+                          {surahIds.length > 1 && (
+                            <div
+                              id={`hifz-surah-list-${slot.id}`}
+                              className="mt-2.5 border-t border-[var(--border)] pt-2.5"
+                            >
+                              <div className="flex flex-wrap gap-1.5">
+                                {visibleSurahIds.map((sid) => {
+                                  const ch = getChapterMeta(sid);
+                                  const surahChecked =
+                                    done || !!checkedMap[`${slot.id}:${sid}`];
+                                  const isActive = inspectedId === sid;
+                                  return (
+                                    <button
+                                      key={sid}
+                                      id={`hifz-surah-chip-${slot.id}-${sid}`}
+                                      type="button"
+                                      onMouseEnter={() =>
+                                        setInspectedSurahBySlot((prev) => ({
+                                          ...prev,
+                                          [slot.id]: sid,
+                                        }))
+                                      }
+                                      onClick={() =>
+                                        setInspectedSurahBySlot((prev) => ({
+                                          ...prev,
+                                          [slot.id]: prev[slot.id] === sid ? null : sid,
+                                        }))
+                                      }
+                                      className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] transition-colors"
+                                      style={{
+                                        borderColor: isActive
+                                          ? "var(--accent)"
+                                          : "var(--border-strong)",
+                                        backgroundColor: isActive
+                                          ? "var(--accent)"
+                                          : "var(--surface-elevated)",
+                                        color: isActive
+                                          ? "var(--accent-fg)"
+                                          : surahChecked
+                                            ? "var(--text-subtle)"
+                                            : "var(--text)",
+                                      }}
+                                    >
+                                      {surahChecked && (
+                                        <Check className="h-2.5 w-2.5 shrink-0" />
+                                      )}
+                                      <span className="tabular-nums opacity-70">{ch.id}</span>
+                                      <span className={surahChecked ? "line-through" : ""}>
+                                        {ch.nameSimple}
+                                      </span>
+                                    </button>
+                                  );
+                                })}
 
-                      {/* Bottom Action Row: Clean thumb-sized buttons */}
-                      {!isEditing && (
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          {slotPlan.target ? (
-                            <button
-                              id={`hifz-open-${slot.id}`}
-                              type="button"
-                              onClick={() => openSlotInReader(slot.id, slotPlan.target!)}
-                              className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] px-3 py-2 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface)]"
-                            >
-                              <span>{slot.actionLabel}</span>
-                              <ArrowUpRight className="h-3.5 w-3.5" />
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setTab("memorized")}
-                              className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                            >
-                              <span>Unter „Auswendig“ markieren</span>
-                              <ArrowRight className="h-3.5 w-3.5" />
-                            </button>
-                          )}
+                                {hiddenSurahCount > 0 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedSurahList((prev) => ({
+                                        ...prev,
+                                        [slot.id]: true,
+                                      }))
+                                    }
+                                    className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
+                                  >
+                                    +{hiddenSurahCount} mehr
+                                  </button>
+                                )}
+                                {isExpanded && surahIds.length > 8 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setExpandedSurahList((prev) => ({
+                                        ...prev,
+                                        [slot.id]: false,
+                                      }))
+                                    }
+                                    className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[11px] text-[var(--text-subtle)] hover:text-[var(--text)]"
+                                  >
+                                    Weniger
+                                  </button>
+                                )}
+                              </div>
 
-                          {slot.id === "sabaq" && done && slotPlan.target && (
-                            <button
-                              id="hifz-advance-sabaq-btn"
-                              type="button"
-                              onClick={completeAndAdvanceSabaq}
-                              className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
-                            >
-                              <span>In Sabqi &amp; weiter</span>
-                              <ArrowRight className="h-3.5 w-3.5" />
-                            </button>
+                              {/* Minimalist Hover / Tap Micro-Info Strip for Selected Surah */}
+                              {inspectedChapter && (
+                                <div
+                                  id={`hifz-surah-preview-${slot.id}`}
+                                  className="mt-2 flex items-center justify-between gap-2 rounded-xl border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="flex items-baseline gap-1.5">
+                                      <span className="truncate text-xs font-semibold text-[var(--text)]">
+                                        {inspectedChapter.id}. {inspectedChapter.nameSimple}
+                                      </span>
+                                      <span
+                                        lang="ar"
+                                        className="quran-arabic-compact text-sm text-[var(--text-muted)]"
+                                      >
+                                        {inspectedChapter.nameArabic}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] tabular-nums text-[var(--text-subtle)]">
+                                      {inspectedChapter.versesCount} Ayat · S.{" "}
+                                      {inspectedChapter.pages[0]}
+                                      {inspectedChapter.pages[1] !== inspectedChapter.pages[0]
+                                        ? `–${inspectedChapter.pages[1]}`
+                                        : ""}{" "}
+                                      · Juz {inspectedChapter.juzStart}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex shrink-0 items-center gap-1">
+                                    <button
+                                      id={`hifz-surah-check-${slot.id}-${inspectedChapter.id}`}
+                                      type="button"
+                                      onClick={() => {
+                                        triggerHapticTick(5);
+                                        toggleDailySlotSurah(
+                                          slot.id,
+                                          inspectedChapter.id,
+                                          surahIds
+                                        );
+                                      }}
+                                      title="Einzelne Surah heute abhaken"
+                                      className="flex h-7 w-7 items-center justify-center rounded-full border transition-colors"
+                                      style={{
+                                        borderColor:
+                                          done ||
+                                          checkedMap[`${slot.id}:${inspectedChapter.id}`]
+                                            ? "var(--accent)"
+                                            : "var(--border-strong)",
+                                        backgroundColor:
+                                          done ||
+                                          checkedMap[`${slot.id}:${inspectedChapter.id}`]
+                                            ? "var(--accent)"
+                                            : "transparent",
+                                        color:
+                                          done ||
+                                          checkedMap[`${slot.id}:${inspectedChapter.id}`]
+                                            ? "var(--accent-fg)"
+                                            : "var(--text-muted)",
+                                      }}
+                                    >
+                                      <Check className="h-3.5 w-3.5" />
+                                    </button>
+                                    <button
+                                      id={`hifz-surah-open-${slot.id}-${inspectedChapter.id}`}
+                                      type="button"
+                                      onClick={() =>
+                                        openSingleSurahFromSlot(
+                                          slot.id,
+                                          inspectedChapter.id
+                                        )
+                                      }
+                                      className="inline-flex h-7 items-center gap-1 rounded-full border border-[var(--border-strong)] px-2.5 text-[11px] font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface)]"
+                                    >
+                                      <span>Öffnen</span>
+                                      <ArrowUpRight className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           )}
                         </div>
-                      )}
+
+                        {/* Bottom Action Row: Clean thumb-sized buttons */}
+                        {!isEditing && (
+                          <div className="mt-3 flex flex-wrap items-center gap-2">
+                            {slotPlan.target ? (
+                              <button
+                                id={`hifz-open-${slot.id}`}
+                                type="button"
+                                onClick={() => openSlotInReader(slot.id, slotPlan.target!)}
+                                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border-strong)] px-3 py-2 text-xs font-medium text-[var(--text)] transition-colors hover:bg-[var(--surface)]"
+                              >
+                                <span>{slot.actionLabel}</span>
+                                <ArrowUpRight className="h-3.5 w-3.5" />
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => setTab("memorized")}
+                                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[var(--border)] px-3 py-2 text-xs font-medium text-[var(--text-muted)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                              >
+                                <span>Unter „Auswendig“ markieren</span>
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+
+                            {slot.id === "sabaq" && done && slotPlan.target && (
+                              <button
+                                id="hifz-advance-sabaq-btn"
+                                type="button"
+                                onClick={completeAndAdvanceSabaq}
+                                className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-3 py-2 text-xs font-medium text-[var(--accent-fg)] transition-opacity hover:opacity-90"
+                              >
+                                <span>In Sabqi &amp; weiter</span>
+                                <ArrowRight className="h-3.5 w-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        )}
 
                       {/* Mobile-Friendly Inline Editor */}
                       {isEditing && (
@@ -690,13 +1047,14 @@ function HifzTrackerSheet() {
                           </div>
                         </div>
                       )}
-                    </section>
+                      </section>
+                    </div>
                   );
                 })}
               </div>
 
               <p className="text-[11px] leading-relaxed text-[var(--text-subtle)]">
-                Dein 3er Plan passt sich automatisch an, sobald du unter „Auswendig“ Suren oder ganze Juz markierst.
+                Tippe auf eine Surah für Details &amp; Direktstart · Karte nach rechts wischen zum Abhaken.
               </p>
             </div>
           )}

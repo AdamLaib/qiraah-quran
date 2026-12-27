@@ -70,4 +70,5 @@ export interface HifzDailyLog {
   sabaqDone: boolean;
   sabqiDone: boolean;
   manzilDone: boolean;
+  checkedSurahs?: Record<string, boolean>; // keyed by `${slot}:${surahId}`
 }

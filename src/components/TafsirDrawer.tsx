@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import { getChapterMeta, TAFSIRS } from "@/data/quranMetadata";
+import { triggerHapticTick } from "@/lib/haptics";
 import { loadTafsir } from "@/lib/quranService";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { SurahData, TafsirData } from "@/types/quran";
@@ -32,6 +33,8 @@ export function TafsirDrawer({ surahData }: TafsirDrawerProps) {
     data: TafsirData | null;
     error: string | null;
   }>({ key: "", data: null, error: null });
+  const [dragX, setDragX] = useState(0);
+  const touchRef = useRef<{ x: number; y: number; locked: "h" | "v" | null } | null>(null);
 
   const parsed = useMemo(() => {
     if (!tafsirVerseKey) return null;
@@ -111,10 +114,53 @@ export function TafsirDrawer({ surahData }: TafsirDrawerProps) {
       <aside
         id="tafsir-drawer"
         onClick={(e) => e.stopPropagation()}
+        onTouchStart={(e) => {
+          const t = e.touches[0];
+          if (!t) return;
+          touchRef.current = { x: t.clientX, y: t.clientY, locked: null };
+        }}
+        onTouchMove={(e) => {
+          const start = touchRef.current;
+          const t = e.touches[0];
+          if (!start || !t) return;
+          const dx = t.clientX - start.x;
+          const dy = t.clientY - start.y;
+          if (!start.locked) {
+            if (Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+              start.locked = "v";
+              return;
+            }
+            if (dx > 18 && dx > Math.abs(dy) * 1.6) {
+              start.locked = "h";
+            } else {
+              return;
+            }
+          }
+          if (start.locked === "h") {
+            setDragX(Math.max(0, Math.min(220, dx * 0.82)));
+          }
+        }}
+        onTouchEnd={() => {
+          const start = touchRef.current;
+          touchRef.current = null;
+          if (start?.locked === "h" && dragX > 88) {
+            triggerHapticTick(6);
+            setDragX(0);
+            closeTafsir();
+            return;
+          }
+          setDragX(0);
+        }}
+        onTouchCancel={() => {
+          touchRef.current = null;
+          setDragX(0);
+        }}
         className="flex h-[100dvh] w-full max-w-full flex-col bg-[var(--bg)] sm:max-w-xl sm:border-l sm:border-[var(--border-strong)]"
         style={{
           boxShadow: "var(--shadow-lg)",
           paddingTop: "env(safe-area-inset-top, 0px)",
+          transform: dragX > 0 ? `translate3d(${dragX}px, 0, 0)` : undefined,
+          transition: dragX > 0 ? "none" : "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
         }}
       >
         {/* Drawer Header */}

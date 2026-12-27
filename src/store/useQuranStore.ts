@@ -108,6 +108,11 @@ interface QuranState {
   markJuzMemorized: (juzNumber: number, memorized: boolean) => void;
   setHifzSlotOverride: (slot: HifzSlotType, target: HifzTarget | null) => void;
   toggleDailySlot: (slot: HifzSlotType) => void;
+  toggleDailySlotSurah: (
+    slot: HifzSlotType,
+    surahId: number,
+    slotSurahIds: number[]
+  ) => void;
   completeAndAdvanceSabaq: () => void;
 
   // Overlays
@@ -420,7 +425,13 @@ export const useQuranStore = create<QuranState>()(
           const base: HifzDailyLog =
             state.dailyHifz.date === today
               ? state.dailyHifz
-              : { date: today, sabaqDone: false, sabqiDone: false, manzilDone: false };
+              : {
+                  date: today,
+                  sabaqDone: false,
+                  sabqiDone: false,
+                  manzilDone: false,
+                  checkedSurahs: {},
+                };
           const field =
             slot === "sabaq"
               ? "sabaqDone"
@@ -449,6 +460,43 @@ export const useQuranStore = create<QuranState>()(
           return {
             dailyHifz: { ...base, [field]: nextVal },
             memorizedSurahs: nextMemorized,
+          };
+        }),
+
+      toggleDailySlotSurah: (slot, surahId, slotSurahIds) =>
+        set((state) => {
+          const today = getTodayIso();
+          const base: HifzDailyLog =
+            state.dailyHifz.date === today
+              ? state.dailyHifz
+              : {
+                  date: today,
+                  sabaqDone: false,
+                  sabqiDone: false,
+                  manzilDone: false,
+                  checkedSurahs: {},
+                };
+          const key = `${slot}:${surahId}`;
+          const nextChecked = { ...(base.checkedSurahs ?? {}) };
+          nextChecked[key] = !nextChecked[key];
+
+          const field =
+            slot === "sabaq"
+              ? "sabaqDone"
+              : slot === "sabqi"
+                ? "sabqiDone"
+                : "manzilDone";
+
+          const allDone =
+            slotSurahIds.length > 0 &&
+            slotSurahIds.every((id) => !!nextChecked[`${slot}:${id}`]);
+
+          return {
+            dailyHifz: {
+              ...base,
+              checkedSurahs: nextChecked,
+              [field]: allDone,
+            },
           };
         }),
 

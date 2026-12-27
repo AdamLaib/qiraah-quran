@@ -1,4 +1,4 @@
-const CACHE_NAME = "qiraah-static-v6";
+const CACHE_NAME = "qiraah-static-v7";
 const PRECACHE_URLS = [
   "/",
   "/fonts/MeQuran.woff2",

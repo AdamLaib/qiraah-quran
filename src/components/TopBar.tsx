@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { BookOpen, Eye, EyeOff, ListChecks, Moon, Search, Sun } from "lucide-react";
 import { getChapterMeta } from "@/data/quranMetadata";
+import { triggerHapticTick } from "@/lib/haptics";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { ReadingMode } from "@/types/quran";
 
@@ -37,6 +38,11 @@ export function TopBar({ onBeforeLayoutChange }: TopBarProps) {
   const lastScrollY = useRef(0);
   const ignoreScrollRef = useRef(false);
   const ignoreTimerRef = useRef<number | null>(null);
+  const pillScrubRef = useRef<{ active: boolean; startX: number; scrubbed: boolean }>({
+    active: false,
+    startX: 0,
+    scrubbed: false,
+  });
   const chapter = getChapterMeta(currentSurah);
 
   const pinTopBarBriefly = () => {
@@ -107,9 +113,21 @@ export function TopBar({ onBeforeLayoutChange }: TopBarProps) {
       pinTopBarBriefly();
       return;
     }
+    triggerHapticTick(5);
     pinTopBarBriefly();
     onBeforeLayoutChange();
     setMode(nextMode);
+  };
+
+  const pickModeFromPillX = (el: HTMLElement, clientX: number) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const ratio = Math.max(0, Math.min(0.999, (clientX - rect.left) / rect.width));
+    const idx = Math.floor(ratio * MODES.length);
+    const next = MODES[idx]?.id;
+    if (next && next !== useQuranStore.getState().mode) {
+      handleModeSwitch(next);
+    }
   };
 
   const handleFontChange = (delta: "inc" | "dec") => {
@@ -161,10 +179,38 @@ export function TopBar({ onBeforeLayoutChange }: TopBarProps) {
           </span>
         </button>
 
-        {/* Center: 3-Way Segmented Mode Pill */}
+        {/* Center: 3-Way Segmented Mode Pill (supports both 1-tap click & horizontal thumb-scrub!) */}
         <nav
           aria-label="Reading mode"
-          className="flex shrink-0 items-center rounded-full p-0.5"
+          onPointerDown={(e) => {
+            pillScrubRef.current = { active: true, startX: e.clientX, scrubbed: false };
+          }}
+          onPointerMove={(e) => {
+            if (!pillScrubRef.current.active) return;
+            if (!pillScrubRef.current.scrubbed && Math.abs(e.clientX - pillScrubRef.current.startX) > 12) {
+              pillScrubRef.current.scrubbed = true;
+              try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+              } catch {
+                // Ignore capture failures
+              }
+            }
+            if (pillScrubRef.current.scrubbed) {
+              pickModeFromPillX(e.currentTarget, e.clientX);
+            }
+          }}
+          onPointerUp={(e) => {
+            if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+              e.currentTarget.releasePointerCapture(e.pointerId);
+            }
+            pillScrubRef.current.active = false;
+            pillScrubRef.current.scrubbed = false;
+          }}
+          onPointerCancel={() => {
+            pillScrubRef.current.active = false;
+            pillScrubRef.current.scrubbed = false;
+          }}
+          className="flex shrink-0 touch-none items-center rounded-full p-0.5 select-none"
           style={{
             backgroundColor: "var(--surface)",
             border: "1px solid var(--border)",
@@ -179,7 +225,7 @@ export function TopBar({ onBeforeLayoutChange }: TopBarProps) {
                 type="button"
                 aria-pressed={active}
                 onClick={() => handleModeSwitch(m.id)}
-                title={`${m.label} mode (Press ${m.shortcut})`}
+                title={`${m.label} mode (Press ${m.shortcut} or swipe)`}
                 className="relative rounded-full px-2.5 py-1 text-[11px] font-medium tracking-[-0.01em] transition-all duration-150 sm:px-3.5 sm:text-xs"
                 style={{
                   backgroundColor: active ? "var(--accent)" : "transparent",

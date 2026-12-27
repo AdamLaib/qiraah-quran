@@ -1,12 +1,13 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { CHAPTERS, getChapterMeta } from "@/data/quranMetadata";
+import { CHAPTERS, getChapterMeta, JUZS } from "@/data/quranMetadata";
+import { triggerHapticTick } from "@/lib/haptics";
 import { prefetchMushafPage, prefetchSurah } from "@/lib/quranService";
 import { useQuranStore } from "@/store/useQuranStore";
 import { toArabicIndic } from "@/components/QuranReader";
 
-type RailMode = "surah" | "page" | "ayah";
+type RailMode = "surah" | "juz" | "page" | "ayah";
 
 const WINDOW_RADIUS = 5;
 
@@ -59,16 +60,20 @@ export function WaveFastScroller() {
   const totalItems =
     effectiveRailMode === "surah"
       ? CHAPTERS.length
-      : effectiveRailMode === "page"
-        ? 604
-        : chapter.versesCount;
+      : effectiveRailMode === "juz"
+        ? JUZS.length
+        : effectiveRailMode === "page"
+          ? 604
+          : chapter.versesCount;
 
   const restingIdx =
     effectiveRailMode === "surah"
       ? currentSurah - 1
-      : effectiveRailMode === "page"
-        ? Math.max(0, Math.min(603, currentPage - 1))
-        : Math.max(0, Math.min(chapter.versesCount - 1, activeAyah - 1));
+      : effectiveRailMode === "juz"
+        ? Math.max(0, Math.min(29, chapter.juzStart - 1))
+        : effectiveRailMode === "page"
+          ? Math.max(0, Math.min(603, currentPage - 1))
+          : Math.max(0, Math.min(chapter.versesCount - 1, activeAyah - 1));
 
   const overlayVisible = isScrubbing || isHovering;
   const activeIdx = overlayVisible
@@ -97,23 +102,17 @@ export function WaveFastScroller() {
         lastIndexRef.current = idx;
         setScrubIdx(idx);
         if (triggerHaptic) {
-          const androidBridge = (
-            window as unknown as {
-              QiraahAndroid?: { tickHaptic?: () => void };
-            }
-          ).QiraahAndroid;
-          if (androidBridge?.tickHaptic) {
-            androidBridge.tickHaptic();
-          } else if (typeof navigator !== "undefined" && "vibrate" in navigator) {
-            try {
-              navigator.vibrate(5);
-            } catch {
-              // Ignore unsupported environments
-            }
-          }
+          triggerHapticTick(5);
         }
         if (effectiveRailMode === "surah") {
           prefetchSurah(idx + 1, translationId, reciterId);
+        } else if (effectiveRailMode === "juz") {
+          const juz = JUZS[idx];
+          if (juz) {
+            prefetchSurah(juz.startSurah, translationId, reciterId);
+            const startCh = getChapterMeta(juz.startSurah);
+            prefetchMushafPage(startCh.pages[0], reciterId);
+          }
         } else if (effectiveRailMode === "page") {
           prefetchMushafPage(idx + 1, reciterId);
         }
@@ -145,6 +144,28 @@ export function WaveFastScroller() {
       if (effectiveRailMode === "surah") {
         const targetSurah = Math.max(1, Math.min(114, idx + 1));
         navigateTo(targetSurah, 1);
+      } else if (effectiveRailMode === "juz") {
+        const juz = JUZS[Math.max(0, Math.min(29, idx))];
+        if (juz) {
+          const startCh = getChapterMeta(juz.startSurah);
+          if (mode === "read") {
+            const [sp, ep] = startCh.pages;
+            const estPage = Math.min(
+              ep,
+              Math.max(
+                sp,
+                sp +
+                  Math.floor(
+                    ((juz.startAyah - 1) / Math.max(1, startCh.versesCount)) *
+                      (ep - sp + 1)
+                  )
+              )
+            );
+            navigateToPage(estPage);
+          } else {
+            navigateTo(juz.startSurah, juz.startAyah);
+          }
+        }
       } else if (effectiveRailMode === "page") {
         const targetPage = Math.max(1, Math.min(604, idx + 1));
         navigateToPage(targetPage);
@@ -153,7 +174,7 @@ export function WaveFastScroller() {
         navigateTo(currentSurah, targetAyah);
       }
     },
-    [effectiveRailMode, navigateTo, navigateToPage, chapter.versesCount, currentSurah]
+    [effectiveRailMode, navigateTo, navigateToPage, chapter.versesCount, currentSurah, mode]
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -219,11 +240,20 @@ export function WaveFastScroller() {
   const waveTopPercent = Math.max(18, Math.min(82, 14 + pointerYRatio * 72));
 
   const cycleRailMode = () => {
+    triggerHapticTick(5);
     if (mode === "read") {
-      setRailMode((prev) => (prev === "surah" ? "page" : "surah"));
+      setRailMode((prev) =>
+        prev === "surah" ? "juz" : prev === "juz" ? "page" : "surah"
+      );
     } else {
       setRailMode((prev) =>
-        prev === "surah" ? "ayah" : prev === "ayah" ? "page" : "surah"
+        prev === "surah"
+          ? "juz"
+          : prev === "juz"
+            ? "ayah"
+            : prev === "ayah"
+              ? "page"
+              : "surah"
       );
     }
   };
@@ -231,9 +261,11 @@ export function WaveFastScroller() {
   const railBadge =
     effectiveRailMode === "surah"
       ? "114"
-      : effectiveRailMode === "page"
-        ? "604"
-        : "Ay";
+      : effectiveRailMode === "juz"
+        ? "J30"
+        : effectiveRailMode === "page"
+          ? "604"
+          : "Ay";
 
   return (
     <aside
@@ -241,7 +273,7 @@ export function WaveFastScroller() {
       aria-label="Wave Fast-Scroller navigation"
       className="fixed top-16 right-1 bottom-16 z-30 flex flex-col items-end select-none sm:right-2.5"
     >
-      {/* Compact Multi-Mode Toggle at top of rail (114 Surahs / 604 Pages / Ayahs) */}
+      {/* Compact Multi-Mode Toggle at top of rail (114 Surahs / 30 Juz / 604 Pages / Ayahs) */}
       <button
         id="rail-mode-toggle"
         type="button"
@@ -251,10 +283,12 @@ export function WaveFastScroller() {
         }}
         title={
           effectiveRailMode === "surah"
-            ? "Rail: Surahs (1–114). Tap to switch."
-            : effectiveRailMode === "page"
-              ? "Rail: Mushaf Pages (1–604). Tap to switch."
-              : `Rail: Ayahs (1–${chapter.versesCount}). Tap to switch.`
+            ? "Wave-Rail: Suren (1–114). Tippen zum Wechseln."
+            : effectiveRailMode === "juz"
+              ? "Wave-Rail: Juz (1–30). Tippen zum Wechseln."
+              : effectiveRailMode === "page"
+                ? "Wave-Rail: Mushaf-Seiten (1–604). Tippen zum Wechseln."
+                : `Wave-Rail: Ayat (1–${chapter.versesCount}). Tippen zum Wechseln.`
         }
         className="mb-2 flex h-6 min-w-8 items-center justify-center rounded-full border border-[var(--border)] bg-[var(--surface-elevated)] px-1.5 text-[10px] font-semibold tracking-tight text-[var(--text-muted)] shadow-[var(--shadow-sm)] transition-colors hover:border-[var(--border-strong)] hover:text-[var(--text)]"
       >
@@ -391,6 +425,61 @@ export function WaveFastScroller() {
                       lang="ar"
                     >
                       {c.nameArabic}
+                    </span>
+                  </span>
+                </div>
+              );
+            }
+
+            if (effectiveRailMode === "juz") {
+              const j = JUZS[idx];
+              if (!j) return null;
+              const startCh = getChapterMeta(j.startSurah);
+              return (
+                <div
+                  key={j.juzNumber}
+                  data-wave-active={isActive ? "true" : undefined}
+                  className="origin-right whitespace-nowrap rounded-full px-3 py-1 transition-[transform,opacity] duration-75 ease-out will-change-transform"
+                  style={{
+                    transform: `translate3d(${translateX}px, 0, 0) scale(${scale})`,
+                    opacity,
+                    backgroundColor: isActive
+                      ? "var(--surface-elevated)"
+                      : "var(--bg-translucent)",
+                    border: isActive
+                      ? "1px solid var(--border-strong)"
+                      : "1px solid transparent",
+                    boxShadow: isActive ? "var(--shadow-md)" : "none",
+                    backdropFilter: "blur(10px)",
+                    WebkitBackdropFilter: "blur(10px)",
+                  }}
+                >
+                  <span className="inline-flex items-baseline gap-1.5 text-xs sm:text-[13px]">
+                    <span
+                      className="tabular-nums font-semibold"
+                      style={{
+                        color: isActive ? "var(--text)" : "var(--text-subtle)",
+                      }}
+                    >
+                      Juz {j.juzNumber}
+                    </span>
+                    <span
+                      className={isActive ? "font-semibold" : "font-normal"}
+                      style={{
+                        color: isActive ? "var(--text)" : "var(--text-muted)",
+                      }}
+                    >
+                      {startCh.nameSimple} {j.startSurah}:{j.startAyah}
+                    </span>
+                    <span className="text-[var(--text-subtle)]">·</span>
+                    <span
+                      className="quran-arabic-compact text-sm"
+                      style={{
+                        color: isActive ? "var(--text)" : "var(--text-muted)",
+                      }}
+                      lang="ar"
+                    >
+                      {startCh.nameArabic}
                     </span>
                   </span>
                 </div>

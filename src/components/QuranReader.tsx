@@ -1,9 +1,10 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
-import { Bookmark, ChevronLeft, ChevronRight, RotateCcw } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Bookmark, ChevronLeft, ChevronRight, Eye, EyeOff, RotateCcw } from "lucide-react";
 import { getChapterMeta, TRANSLATIONS } from "@/data/quranMetadata";
 import { tokenizeUthmaniVerse } from "@/lib/arabicAnalyzer";
+import { triggerHapticTick } from "@/lib/haptics";
 import { computeAdaptiveHifzPlan } from "@/lib/hifzPlanner";
 import { useQuranStore } from "@/store/useQuranStore";
 import type { SurahData, VerseData } from "@/types/quran";
@@ -67,6 +68,7 @@ export function QuranReader({
   const setActiveAyah = useQuranStore((s) => s.setActiveAyah);
   const toggleRevealAyah = useQuranStore((s) => s.toggleRevealAyah);
   const clearRevealedAyahs = useQuranStore((s) => s.clearRevealedAyahs);
+  const toggleBookmark = useQuranStore((s) => s.toggleBookmark);
   const navigateTo = useQuranStore((s) => s.navigateTo);
 
   const chapter = getChapterMeta(currentSurah);
@@ -86,6 +88,14 @@ export function QuranReader({
   const longPressTimerRef = useRef<number | null>(null);
   const longPressStartRef = useRef<{ x: number; y: number } | null>(null);
   const longPressFiredRef = useRef(false);
+  const [ayahSwipe, setAyahSwipe] = useState<{ verseKey: string; dx: number } | null>(null);
+  const ayahSwipeRef = useRef<{
+    verseKey: string;
+    x: number;
+    y: number;
+    locked: "h" | "v" | null;
+    crossed: boolean;
+  } | null>(null);
 
   const markTouchInteraction = () => {
     touchCooldownRef.current = true;
@@ -574,31 +584,148 @@ export function QuranReader({
                   </div>
                 )}
 
-                <article
-                  data-ayah={verse.verseNumber}
-                  data-page={verse.pageNumber}
-                  data-sabaq-today={isTodaySabaqAyah ? "true" : undefined}
-                  onClick={(e) => handleAyahClick(e, verse)}
-                  className={`group relative -mx-3 cursor-pointer rounded-xl px-3 py-6 transition-colors duration-150 hover:bg-[var(--highlight-bg)] sm:-mx-5 sm:px-5 sm:py-7 ${
-                    idx > 0 && !isNewPageBreak ? "border-t border-[var(--border)]" : ""
-                  }`}
-                  style={{
-                    backgroundColor: isReciting
-                      ? "var(--playing-bg)"
-                      : isSelected
-                        ? "var(--highlight-bg)"
-                        : undefined,
-                  }}
-                >
-                  {/* Whisper-quiet verse key indicator only (no persistent Hifz button clutter) */}
-                  <div className="mb-3 flex items-center text-[11px] tabular-nums text-[var(--text-subtle)]">
-                    <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
-                      <span>{verse.verseKey}</span>
-                      {isTodaySabaqAyah && (
-                        <span className="rounded-full bg-[var(--surface)] px-1.5 py-0.25 text-[10px] font-medium text-[var(--text-muted)]">
-                          Heute
-                        </span>
+                {(() => {
+                  const swipeDx =
+                    ayahSwipe?.verseKey === verse.verseKey ? ayahSwipe.dx : 0;
+                  return (
+                    <div className="relative -mx-3 overflow-hidden rounded-xl sm:-mx-5">
+                      {/* Silent swipe-right cue (Hifz reveal/hide) */}
+                      {mode === "hifz" && swipeDx > 6 && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-4 text-xs font-medium text-[var(--text-muted)]"
+                          style={{ opacity: Math.min(1, swipeDx / 44) }}
+                        >
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-2.5 py-1">
+                            {isRevealed ? (
+                              <>
+                                <EyeOff className="h-3.5 w-3.5" />
+                                <span>Verdecken</span>
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="h-3.5 w-3.5" />
+                                <span>Aufdecken</span>
+                              </>
+                            )}
+                          </span>
+                        </div>
                       )}
+
+                      {/* Silent swipe-left cue (Bookmark toggle) */}
+                      {swipeDx < -6 && (
+                        <div
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-4 text-xs font-medium text-[var(--text-muted)]"
+                          style={{ opacity: Math.min(1, Math.abs(swipeDx) / 44) }}
+                        >
+                          <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)] px-2.5 py-1">
+                            <Bookmark
+                              className={`h-3.5 w-3.5 ${isBookmarked ? "" : "fill-current"}`}
+                            />
+                            <span>{isBookmarked ? "Entfernen" : "Merken"}</span>
+                          </span>
+                        </div>
+                      )}
+
+                      <article
+                        data-ayah={verse.verseNumber}
+                        data-page={verse.pageNumber}
+                        data-sabaq-today={isTodaySabaqAyah ? "true" : undefined}
+                        onClick={(e) => handleAyahClick(e, verse)}
+                        onTouchStart={(e) => {
+                          const t = e.touches[0];
+                          if (!t) return;
+                          ayahSwipeRef.current = {
+                            verseKey: verse.verseKey,
+                            x: t.clientX,
+                            y: t.clientY,
+                            locked: null,
+                            crossed: false,
+                          };
+                        }}
+                        onTouchMove={(e) => {
+                          const start = ayahSwipeRef.current;
+                          if (!start || start.verseKey !== verse.verseKey) return;
+                          const t = e.touches[0];
+                          if (!t) return;
+                          const dx = t.clientX - start.x;
+                          const dy = t.clientY - start.y;
+                          if (!start.locked) {
+                            if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+                              start.locked = "v";
+                              return;
+                            }
+                            if (Math.abs(dx) > 18 && Math.abs(dx) > Math.abs(dy) * 1.6) {
+                              start.locked = "h";
+                              clearLongPress();
+                            } else {
+                              return;
+                            }
+                          }
+                          if (start.locked === "h") {
+                            // Right swipe only enabled in Hifz mode; left swipe enabled in Study & Hifz
+                            if (dx > 0 && mode !== "hifz") return;
+                            const damped = Math.max(-72, Math.min(72, dx * 0.52));
+                            if (Math.abs(damped) >= 48 && !start.crossed) {
+                              start.crossed = true;
+                              triggerHapticTick(6);
+                            }
+                            setAyahSwipe({ verseKey: verse.verseKey, dx: damped });
+                          }
+                        }}
+                        onTouchEnd={() => {
+                          const start = ayahSwipeRef.current;
+                          ayahSwipeRef.current = null;
+                          if (start && start.verseKey === verse.verseKey && start.locked === "h") {
+                            if (swipeDx >= 48 && mode === "hifz") {
+                              longPressFiredRef.current = true;
+                              toggleRevealAyah(verse.verseKey);
+                            } else if (swipeDx <= -48) {
+                              longPressFiredRef.current = true;
+                              toggleBookmark({
+                                verseKey: verse.verseKey,
+                                surahId: currentSurah,
+                                ayahNumber: verse.verseNumber,
+                                surahName: chapter.nameSimple,
+                                snippet:
+                                  verse.translation.slice(0, 72) ||
+                                  verse.textUthmani.slice(0, 48),
+                              });
+                            }
+                          }
+                          setAyahSwipe(null);
+                        }}
+                        onTouchCancel={() => {
+                          ayahSwipeRef.current = null;
+                          setAyahSwipe(null);
+                        }}
+                        className={`group relative cursor-pointer rounded-xl px-3 py-6 transition-colors duration-150 hover:bg-[var(--highlight-bg)] sm:px-5 sm:py-7 ${
+                          idx > 0 && !isNewPageBreak ? "border-t border-[var(--border)]" : ""
+                        }`}
+                        style={{
+                          backgroundColor: isReciting
+                            ? "var(--playing-bg)"
+                            : isSelected
+                              ? "var(--highlight-bg)"
+                              : "var(--bg)",
+                          transform:
+                            swipeDx !== 0 ? `translate3d(${swipeDx}px, 0, 0)` : undefined,
+                          transition:
+                            swipeDx !== 0
+                              ? "none"
+                              : "transform 180ms cubic-bezier(0.22, 1, 0.36, 1), background-color 150ms ease",
+                        }}
+                      >
+                        {/* Whisper-quiet verse key indicator only (no persistent Hifz button clutter) */}
+                        <div className="mb-3 flex items-center text-[11px] tabular-nums text-[var(--text-subtle)]">
+                          <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
+                            <span>{verse.verseKey}</span>
+                            {isTodaySabaqAyah && (
+                              <span className="rounded-full bg-[var(--surface)] px-1.5 py-0.25 text-[10px] font-medium text-[var(--text-muted)]">
+                                Heute
+                              </span>
+                            )}
                       {isBookmarked && (
                         <Bookmark className="h-3 w-3 fill-current text-[var(--text)]" />
                       )}
@@ -676,7 +803,10 @@ export function QuranReader({
                       {verse.translation}
                     </p>
                   )}
-                </article>
+                      </article>
+                    </div>
+                  );
+                })()}
               </div>
             );
           })}
@@ -714,7 +844,7 @@ export function QuranReader({
 
           <p className="mt-6 text-center text-[11px] text-[var(--text-subtle)]">
             {mode === "study" && showTranslation ? `${translationMeta.name} · ` : ""}
-            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.0.9
+            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.1.0
           </p>
         </footer>
       )}

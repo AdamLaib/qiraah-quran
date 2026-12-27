@@ -1,7 +1,7 @@
 apply plugin: 'com.android.application'
 
-def envVersionCode = System.getenv("APP_VERSION_CODE")?.toInteger() ?: 9
-def envVersionName = System.getenv("APP_VERSION_NAME") ?: "1.0.9"
+def envVersionCode = System.getenv("APP_VERSION_CODE")?.toInteger() ?: 10
+def envVersionName = System.getenv("APP_VERSION_NAME") ?: "1.1.0"
 def releaseKeystorePath = System.getenv("RELEASE_KEYSTORE_PATH")
 def releaseKeystorePassword = System.getenv("RELEASE_KEYSTORE_PASSWORD")
 def releaseKeyAlias = System.getenv("RELEASE_KEY_ALIAS")
