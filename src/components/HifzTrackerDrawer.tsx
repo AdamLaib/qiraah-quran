@@ -287,7 +287,7 @@ function HifzTrackerSheet() {
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="text-[10px] font-medium tracking-[0.12em] uppercase text-[var(--text-subtle)]">
-              Hifz Plan · v1.0.8
+              Hifz Plan · v1.0.9
             </div>
             <h2 className="truncate text-base font-semibold tracking-[-0.01em] text-[var(--text)]">
               Sabaq · Sabqi · Manzil

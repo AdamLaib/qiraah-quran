@@ -1,11 +1,46 @@
 @import "tailwindcss";
 
 @font-face {
+  font-family: "Me Quran";
+  src: url("/fonts/MeQuran.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Amiri Quran Offline";
+  src: url("/fonts/AmiriQuran.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
   font-family: "KFGQPC Uthmani Hafs";
   src: url("/fonts/UthmanicHafs1Ver18.woff2") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;
+}
+
+:root,
+[data-arabic-font="me-quran"] {
+  --font-quran: "Me Quran", "Amiri Quran Offline", "KFGQPC Uthmani Hafs", serif;
+  --quran-word-spacing: 0.14em;
+  --quran-line-height: 2.38;
+}
+
+[data-arabic-font="amiri"] {
+  --font-quran: "Amiri Quran Offline", var(--font-amiri-quran), "Me Quran", serif;
+  --quran-word-spacing: 0.08em;
+  --quran-line-height: 2.34;
+}
+
+[data-arabic-font="hafs"] {
+  --font-quran: "KFGQPC Uthmani Hafs", "Me Quran", serif;
+  --quran-word-spacing: 0.06em;
+  --quran-line-height: 2.22;
 }
 
 :root,
@@ -93,21 +128,34 @@
   }
 }
 
-/* Pure Quranic Uthmani Typography */
+/* Traditional Quranic Calligraphic Typography */
 .quran-arabic {
-  font-family: "KFGQPC Uthmani Hafs", var(--font-amiri-quran), "Scheherazade New", serif;
+  font-family: var(--font-quran);
   direction: rtl;
   unicode-bidi: isolate;
   font-feature-settings: "kern" 1, "liga" 1, "mark" 1, "mkmk" 1;
-  word-spacing: 0.06em;
-  line-height: 2.22;
+  word-spacing: var(--quran-word-spacing);
+  line-height: var(--quran-line-height);
 }
 
 .quran-arabic-compact {
-  font-family: "KFGQPC Uthmani Hafs", var(--font-amiri-quran), serif;
+  font-family: var(--font-quran);
   direction: rtl;
   unicode-bidi: isolate;
-  line-height: 1.5;
+  line-height: 1.6;
+}
+
+@keyframes pageTurnFade {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.animate-page-turn {
+  animation: pageTurnFade 180ms ease-out;
 }
 
 /* Subtle Mushaf End-of-Ayah Numeral Medallion */
@@ -189,10 +237,10 @@
 
 .tafsir-prose .arabic,
 .tafsir-prose [lang="ar"] {
-  font-family: "KFGQPC Uthmani Hafs", var(--font-amiri-quran), serif;
+  font-family: var(--font-quran);
   direction: rtl;
   font-size: 1.35rem;
-  line-height: 2.1;
+  line-height: 2.2;
   color: var(--text) !important;
   margin: 0.75rem 0;
   display: block;

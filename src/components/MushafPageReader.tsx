@@ -320,14 +320,15 @@ export function MushafPageReader({
     >
       {/* Mushaf Sheet */}
       <section
+        key={currentPage}
         aria-label={`Mushaf Page ${currentPage}`}
-        className="flex flex-1 flex-col justify-between rounded-2xl px-4 py-5 sm:border sm:border-[var(--border)] sm:px-10 sm:py-8"
+        className="animate-page-turn flex flex-1 flex-col justify-between rounded-2xl px-4 py-5 sm:border sm:border-[var(--border)] sm:px-10 sm:py-8"
         style={{
           backgroundColor: "var(--bg)",
         }}
       >
         {/* Whisper-quiet Mushaf Running Header */}
-        <header className="mb-6 flex items-center justify-between border-b border-[var(--border)] pb-3 text-[11px] font-medium tracking-[0.06em] text-[var(--text-subtle)]">
+        <header className="mb-5 flex items-center justify-between border-b border-[var(--border)] pb-3 text-[11px] font-medium tracking-[0.06em] text-[var(--text-subtle)]">
           <span>
             Juz {pageData?.juzNumber ?? "—"}
           </span>
@@ -337,12 +338,29 @@ export function MushafPageReader({
           <button
             type="button"
             onClick={() => setQuickJumpOpen(true)}
-            className="tabular-nums transition-colors hover:text-[var(--text)]"
+            className="inline-flex items-center gap-1.5 tabular-nums transition-colors hover:text-[var(--text)]"
             title="Jump to any page (Cmd+K → 'p 562')"
           >
-            p. {currentPage} · {toArabicIndic(currentPage)}
+            <span className="h-1 w-1 rounded-full bg-[var(--text-subtle)]" aria-hidden="true" />
+            <span>
+              Seite {currentPage} · {toArabicIndic(currentPage)}
+            </span>
           </button>
         </header>
+
+        {/* Subtle start-of-page indicator when page begins mid-Surah */}
+        {pageData && groups[0] && !groups[0].startsHere && groups[0].verses[0] && (
+          <div
+            data-mushaf-page-start={currentPage}
+            className="mb-3 flex items-center justify-center gap-2 text-[10px] font-medium tracking-[0.12em] uppercase tabular-nums text-[var(--text-subtle)] select-none"
+          >
+            <span className="h-px w-8 bg-[var(--border)]" />
+            <span>
+              Neue Seite · {currentPage} · ab {groups[0].verses[0].verseKey}
+            </span>
+            <span className="h-px w-8 bg-[var(--border)]" />
+          </div>
+        )}
 
         {/* Error state */}
         {error && !pageData && (
@@ -572,7 +590,7 @@ export function MushafPageReader({
         </footer>
 
         <p className="mt-3 text-center text-[10px] text-[var(--text-subtle)]">
-          Hover/Tippen für Wort-Wurzel &amp; Menü · Wischen zum Blättern · Qira&apos;ah v1.0.8
+          Hover/Tippen für Wort-Wurzel &amp; Menü · Wischen zum Blättern · Qira&apos;ah v1.0.9
         </p>
       </section>
     </main>

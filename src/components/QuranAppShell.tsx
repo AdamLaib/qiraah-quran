@@ -169,6 +169,8 @@ export function QuranAppShell() {
   }, [mode, showTranslation, fontSize]);
 
   // Apply theme attribute immediately on <html> and notify native Android status bar if present
+  const arabicFont = useQuranStore((s) => s.arabicFont);
+
   useEffect(() => {
     document.documentElement.setAttribute("data-theme", theme);
     const bridge = (
@@ -178,6 +180,10 @@ export function QuranAppShell() {
     ).QiraahAndroid;
     bridge?.setTheme?.(theme);
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-arabic-font", arabicFont);
+  }, [arabicFont]);
 
   // Register PWA Service Worker only on the web (skip inside Capacitor APK so updates never hit stale SW cache)
   useEffect(() => {

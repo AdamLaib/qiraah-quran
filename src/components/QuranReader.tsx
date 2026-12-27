@@ -481,10 +481,25 @@ export function QuranReader({
         </div>
       )}
 
-      {/* STUDY & HIFZ MODES: Pure vertical rhythm with zero persistent button clutter */}
+      {/* STUDY & HIFZ MODES: Pure vertical rhythm with subtle Mushaf page-start markers */}
       {surahData && (mode === "study" || mode === "hifz") && (
-        <div className="divide-y divide-[var(--border)]">
-          {verses.map((verse) => {
+        <div>
+          {verses.map((verse, idx) => {
+            const prevVerse = idx > 0 ? verses[idx - 1] : null;
+            const hasPage = typeof verse.pageNumber === "number" && verse.pageNumber > 0;
+            const isFirstPageMarker = idx === 0 && hasPage;
+            const isNewPageBreak =
+              idx > 0 &&
+              hasPage &&
+              prevVerse !== null &&
+              prevVerse.pageNumber > 0 &&
+              verse.pageNumber !== prevVerse.pageNumber;
+            const startsNewJuz =
+              idx > 0 &&
+              prevVerse !== null &&
+              verse.juzNumber > 0 &&
+              verse.juzNumber !== prevVerse.juzNumber;
+
             const isSelected = popoverAyah === verse.verseNumber;
             const isReciting =
               playingSurah === currentSurah && playingAyah === verse.verseNumber;
@@ -498,108 +513,171 @@ export function QuranReader({
               verse.verseNumber <= todaySabaqTarget.toAyah;
 
             return (
-              <article
-                key={verse.verseKey}
-                data-ayah={verse.verseNumber}
-                data-page={verse.pageNumber}
-                data-sabaq-today={isTodaySabaqAyah ? "true" : undefined}
-                onClick={(e) => handleAyahClick(e, verse)}
-                className="group relative -mx-3 cursor-pointer rounded-xl px-3 py-6 transition-colors duration-150 hover:bg-[var(--highlight-bg)] sm:-mx-5 sm:px-5 sm:py-7"
-                style={{
-                  backgroundColor: isReciting
-                    ? "var(--playing-bg)"
-                    : isSelected
-                      ? "var(--highlight-bg)"
-                      : undefined,
-                }}
-              >
-                {/* Whisper-quiet verse key indicator only (no persistent Hifz button clutter) */}
-                <div className="mb-3 flex items-center text-[11px] tabular-nums text-[var(--text-subtle)]">
-                  <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
-                    <span>{verse.verseKey}</span>
-                    {isTodaySabaqAyah && (
-                      <span className="rounded-full bg-[var(--surface)] px-1.5 py-0.25 text-[10px] font-medium text-[var(--text-muted)]">
-                        Heute
+              <div key={verse.verseKey}>
+                {(isFirstPageMarker || isNewPageBreak) && (
+                  <div
+                    data-page-break={verse.pageNumber}
+                    data-new-page={isNewPageBreak ? "true" : "false"}
+                    className={`flex items-center gap-3 select-none ${
+                      isNewPageBreak ? "my-3 pt-2" : "mb-2"
+                    }`}
+                  >
+                    <span
+                      className="h-px flex-1"
+                      style={{
+                        backgroundColor: isNewPageBreak
+                          ? "var(--border-strong)"
+                          : "var(--border)",
+                      }}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.dispatchEvent(new Event("qiraah:keep-topbar"));
+                        useQuranStore.getState().setMode("read");
+                        useQuranStore.getState().navigateToPage(verse.pageNumber);
+                        window.scrollTo({ top: 0, behavior: "instant" as ScrollBehavior });
+                      }}
+                      title={`Mushaf-Seite ${verse.pageNumber} im Read-Modus öffnen`}
+                      className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10px] font-medium tracking-[0.12em] uppercase tabular-nums text-[var(--text-subtle)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
+                    >
+                      {isNewPageBreak && (
+                        <span
+                          className="h-1 w-1 rounded-full bg-[var(--text-subtle)]"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <span>
+                        {isNewPageBreak
+                          ? `Neue Seite · ${verse.pageNumber}`
+                          : `Seite ${verse.pageNumber}`}
                       </span>
-                    )}
-                    {isBookmarked && (
-                      <Bookmark className="h-3 w-3 fill-current text-[var(--text)]" />
-                    )}
-                    {isReciting && (
-                      <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-subtle-pulse" />
-                    )}
-                  </span>
-                </div>
-
-                {/* Arabic Uthmani Text */}
-                <p
-                  dir="rtl"
-                  lang="ar"
-                  className={`quran-arabic text-right text-[var(--text)] ${
-                    mode === "hifz"
-                      ? isRevealed
-                        ? "hifz-revealed"
-                        : "hifz-masked"
-                      : ""
-                  }`}
-                  style={{ fontSize: `${fontSize}px` }}
-                >
-                  {mode === "study" || (mode === "hifz" && isRevealed)
-                    ? tokenizeUthmaniVerse(verse.textUthmani).map((tok, tokenIdx) => (
-                        <span key={`${verse.verseKey}-${tokenIdx}`}>
-                          <span
-                            data-word-token={
-                              tok.wordPosition
-                                ? `${verse.verseKey}:${tok.wordPosition}`
-                                : `${verse.verseKey}:sign-${tokenIdx}`
-                            }
-                            role="button"
-                            tabIndex={0}
-                            onMouseEnter={(e) => handleWordMouseEnter(e, verse, tokenIdx)}
-                            onMouseLeave={onHoverWordEnd}
-                            onTouchStart={(e) => handleWordTouchStart(e, verse, tokenIdx)}
-                            onTouchMove={handleWordTouchMove}
-                            onTouchEnd={handleWordTouchEnd}
-                            onTouchCancel={handleWordTouchEnd}
-                            onContextMenu={(e) => {
-                              if (touchCooldownRef.current) {
-                                e.preventDefault();
-                              }
-                            }}
-                            onClick={(e) => {
-                              handleAyahClick(e, verse, {
-                                tokenIndex: tokenIdx,
-                                wordRect: e.currentTarget.getBoundingClientRect(),
-                              });
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
-                                e.preventDefault();
-                                setActiveAyah(verse.verseNumber, verse.pageNumber);
-                                const wordRect = e.currentTarget.getBoundingClientRect();
-                                onSelectAyah(verse, wordRect, {
-                                  tokenIndex: tokenIdx,
-                                  wordRect,
-                                });
-                              }
-                            }}
-                            className="cursor-pointer rounded-md px-0.5 transition-colors duration-100 hover:bg-[var(--surface)] focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
-                          >
-                            {tok.text}
-                          </span>{" "}
-                        </span>
-                      ))
-                    : verse.textUthmani}
-                  <span className="ayah-marker">{toArabicIndic(verse.verseNumber)}</span>
-                </p>
-
-                {/* Translation underneath (Study mode only when visible) */}
-                {mode === "study" && showTranslation && verse.translation && (
-                  <p className="mt-4 max-w-[62ch] text-[15px] leading-[1.78] text-[var(--text-muted)] sm:text-[15.5px]">
-                    {verse.translation}
-                  </p>
+                      <span className="opacity-70">·</span>
+                      <span lang="ar" className="text-[11px] tracking-normal normal-case">
+                        {toArabicIndic(verse.pageNumber)}
+                      </span>
+                      {startsNewJuz && (
+                        <>
+                          <span className="opacity-70">·</span>
+                          <span>Juz {verse.juzNumber}</span>
+                        </>
+                      )}
+                    </button>
+                    <span
+                      className="h-px flex-1"
+                      style={{
+                        backgroundColor: isNewPageBreak
+                          ? "var(--border-strong)"
+                          : "var(--border)",
+                      }}
+                    />
+                  </div>
                 )}
-              </article>
+
+                <article
+                  data-ayah={verse.verseNumber}
+                  data-page={verse.pageNumber}
+                  data-sabaq-today={isTodaySabaqAyah ? "true" : undefined}
+                  onClick={(e) => handleAyahClick(e, verse)}
+                  className={`group relative -mx-3 cursor-pointer rounded-xl px-3 py-6 transition-colors duration-150 hover:bg-[var(--highlight-bg)] sm:-mx-5 sm:px-5 sm:py-7 ${
+                    idx > 0 && !isNewPageBreak ? "border-t border-[var(--border)]" : ""
+                  }`}
+                  style={{
+                    backgroundColor: isReciting
+                      ? "var(--playing-bg)"
+                      : isSelected
+                        ? "var(--highlight-bg)"
+                        : undefined,
+                  }}
+                >
+                  {/* Whisper-quiet verse key indicator only (no persistent Hifz button clutter) */}
+                  <div className="mb-3 flex items-center text-[11px] tabular-nums text-[var(--text-subtle)]">
+                    <span className="inline-flex items-center gap-1.5 px-1 py-0.5">
+                      <span>{verse.verseKey}</span>
+                      {isTodaySabaqAyah && (
+                        <span className="rounded-full bg-[var(--surface)] px-1.5 py-0.25 text-[10px] font-medium text-[var(--text-muted)]">
+                          Heute
+                        </span>
+                      )}
+                      {isBookmarked && (
+                        <Bookmark className="h-3 w-3 fill-current text-[var(--text)]" />
+                      )}
+                      {isReciting && (
+                        <span className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--accent)] animate-subtle-pulse" />
+                      )}
+                    </span>
+                  </div>
+
+                  {/* Arabic Uthmani Text */}
+                  <p
+                    dir="rtl"
+                    lang="ar"
+                    className={`quran-arabic text-right text-[var(--text)] ${
+                      mode === "hifz"
+                        ? isRevealed
+                          ? "hifz-revealed"
+                          : "hifz-masked"
+                        : ""
+                    }`}
+                    style={{ fontSize: `${fontSize}px` }}
+                  >
+                    {mode === "study" || (mode === "hifz" && isRevealed)
+                      ? tokenizeUthmaniVerse(verse.textUthmani).map((tok, tokenIdx) => (
+                          <span key={`${verse.verseKey}-${tokenIdx}`}>
+                            <span
+                              data-word-token={
+                                tok.wordPosition
+                                  ? `${verse.verseKey}:${tok.wordPosition}`
+                                  : `${verse.verseKey}:sign-${tokenIdx}`
+                              }
+                              role="button"
+                              tabIndex={0}
+                              onMouseEnter={(e) => handleWordMouseEnter(e, verse, tokenIdx)}
+                              onMouseLeave={onHoverWordEnd}
+                              onTouchStart={(e) => handleWordTouchStart(e, verse, tokenIdx)}
+                              onTouchMove={handleWordTouchMove}
+                              onTouchEnd={handleWordTouchEnd}
+                              onTouchCancel={handleWordTouchEnd}
+                              onContextMenu={(e) => {
+                                if (touchCooldownRef.current) {
+                                  e.preventDefault();
+                                }
+                              }}
+                              onClick={(e) => {
+                                handleAyahClick(e, verse, {
+                                  tokenIndex: tokenIdx,
+                                  wordRect: e.currentTarget.getBoundingClientRect(),
+                                });
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  setActiveAyah(verse.verseNumber, verse.pageNumber);
+                                  const wordRect = e.currentTarget.getBoundingClientRect();
+                                  onSelectAyah(verse, wordRect, {
+                                    tokenIndex: tokenIdx,
+                                    wordRect,
+                                  });
+                                }
+                              }}
+                              className="cursor-pointer rounded-md px-0.5 transition-colors duration-100 hover:bg-[var(--surface)] focus-visible:outline-1 focus-visible:outline-[var(--accent)]"
+                            >
+                              {tok.text}
+                            </span>{" "}
+                          </span>
+                        ))
+                      : verse.textUthmani}
+                    <span className="ayah-marker">{toArabicIndic(verse.verseNumber)}</span>
+                  </p>
+
+                  {/* Translation underneath (Study mode only when visible) */}
+                  {mode === "study" && showTranslation && verse.translation && (
+                    <p className="mt-4 max-w-[62ch] text-[15px] leading-[1.78] text-[var(--text-muted)] sm:text-[15.5px]">
+                      {verse.translation}
+                    </p>
+                  )}
+                </article>
+              </div>
             );
           })}
         </div>
@@ -636,7 +714,7 @@ export function QuranReader({
 
           <p className="mt-6 text-center text-[11px] text-[var(--text-subtle)]">
             {mode === "study" && showTranslation ? `${translationMeta.name} · ` : ""}
-            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.0.8
+            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.0.9
           </p>
         </footer>
       )}

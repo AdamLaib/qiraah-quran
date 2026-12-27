@@ -65,10 +65,12 @@ function QuickJumpDialog() {
   const showTranslation = useQuranStore((s) => s.showTranslation);
   const theme = useQuranStore((s) => s.theme);
   const setTheme = useQuranStore((s) => s.setTheme);
+  const arabicFont = useQuranStore((s) => s.arabicFont);
+  const setArabicFont = useQuranStore((s) => s.setArabicFont);
 
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
-  const [subMenu, setSubMenu] = useState<null | "reciter" | "translation">(null);
+  const [subMenu, setSubMenu] = useState<null | "reciter" | "translation" | "font">(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -78,6 +80,49 @@ function QuickJumpDialog() {
 
   const items = useMemo<PaletteItem[]>(() => {
     const q = query.trim();
+
+    // Submenu: Arabic calligraphy font selection
+    if (subMenu === "font") {
+      const fontOptions: Array<{
+        id: "me-quran" | "amiri" | "hafs";
+        title: string;
+        subtitle: string;
+        arabic: string;
+      }> = [
+        {
+          id: "me-quran",
+          title: "Me Quran (Traditioneller Mushaf)",
+          subtitle: "Kräftige klassische Rohrfeder-Kalligrafie (Standard)",
+          arabic: "بِسْمِ ٱللَّهِ",
+        },
+        {
+          id: "amiri",
+          title: "Amiri Quran (Klassisches Naskh)",
+          subtitle: "Traditioneller Kairo-/Bulaq-Buchdruck",
+          arabic: "بِسْمِ ٱللَّهِ",
+        },
+        {
+          id: "hafs",
+          title: "KFGQPC Uthmani Hafs",
+          subtitle: "Feine moderne Madinah-Digital-Schrift",
+          arabic: "بِسْمِ ٱللَّهِ",
+        },
+      ];
+      return fontOptions
+        .filter((f) => !q || fuzzyMatch(`${f.title} ${f.subtitle}`, q))
+        .map((f) => ({
+          id: `font-${f.id}`,
+          section: "Actions",
+          title: f.title,
+          subtitle: f.subtitle,
+          arabic: f.arabic,
+          badge: f.id === arabicFont ? "Active" : undefined,
+          onSelect: () => {
+            setArabicFont(f.id);
+            setQuickJumpOpen(false);
+          },
+        }));
+    }
 
     // Submenu: Reciter selection
     if (subMenu === "reciter") {
@@ -256,6 +301,12 @@ function QuickJumpDialog() {
     // 6. Quick Actions
     const activeReciter = RECITERS.find((r) => r.id === reciterId) ?? RECITERS[0];
     const activeTranslation = TRANSLATIONS.find((t) => t.id === translationId) ?? TRANSLATIONS[0];
+    const activeFontLabel =
+      arabicFont === "me-quran"
+        ? "Me Quran (Traditioneller Mushaf)"
+        : arabicFont === "amiri"
+          ? "Amiri Quran (Klassisches Naskh)"
+          : "KFGQPC Uthmani Hafs";
     const quickActions: PaletteItem[] = [
       {
         id: "action-hifz-plan",
@@ -265,6 +316,17 @@ function QuickJumpDialog() {
         onSelect: () => {
           setQuickJumpOpen(false);
           setHifzDrawerOpen(true);
+        },
+      },
+      {
+        id: "action-arabic-font",
+        section: "Actions",
+        title: "Arabische Schriftart wechseln",
+        subtitle: activeFontLabel,
+        onSelect: () => {
+          setSubMenu("font");
+          setQuery("");
+          setSelectedIdx(0);
         },
       },
       {
@@ -346,6 +408,7 @@ function QuickJumpDialog() {
     translationId,
     showTranslation,
     theme,
+    arabicFont,
     navigateTo,
     navigateToPage,
     setMode,
@@ -355,6 +418,7 @@ function QuickJumpDialog() {
     setTranslationId,
     toggleTranslation,
     setTheme,
+    setArabicFont,
   ]);
 
   const safeSelectedIdx = Math.min(selectedIdx, Math.max(0, items.length - 1));
@@ -425,7 +489,12 @@ function QuickJumpDialog() {
               }}
               className="rounded-full bg-[var(--surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text)]"
             >
-              {subMenu === "reciter" ? "Reciter" : "Translation"} ×
+              {subMenu === "reciter"
+                ? "Reciter"
+                : subMenu === "font"
+                  ? "Schriftart"
+                  : "Translation"}{" "}
+              ×
             </button>
           )}
           <input

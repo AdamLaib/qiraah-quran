@@ -5,6 +5,7 @@ import { persist } from "zustand/middleware";
 import { CHAPTERS, getChapterMeta, getSurahsForJuz } from "@/data/quranMetadata";
 import { computeAdaptiveHifzPlan, type HifzDirection } from "@/lib/hifzPlanner";
 import type {
+  ArabicFontId,
   BookmarkItem,
   HifzDailyLog,
   HifzSlotType,
@@ -35,6 +36,7 @@ interface QuranState {
   mode: ReadingMode;
   showTranslation: boolean;
   theme: ThemeMode;
+  arabicFont: ArabicFontId;
   fontSize: number; // px for Arabic text, range 22..54
 
   // Resource selections
@@ -86,6 +88,7 @@ interface QuranState {
   toggleTranslation: () => void;
   setTheme: (theme: ThemeMode) => void;
   cycleTheme: () => void;
+  setArabicFont: (font: ArabicFontId) => void;
   increaseFontSize: () => void;
   decreaseFontSize: () => void;
   setReciterId: (id: number) => void;
@@ -148,6 +151,7 @@ export const useQuranStore = create<QuranState>()(
       mode: "study",
       showTranslation: true,
       theme: "light",
+      arabicFont: "me-quran",
       fontSize: 34,
 
       reciterId: 122, // Mahmoud Khalil Al-Husary (Broadcast)
@@ -281,6 +285,8 @@ export const useQuranStore = create<QuranState>()(
         const idx = THEME_ORDER.indexOf(get().theme);
         set({ theme: THEME_ORDER[(idx + 1) % THEME_ORDER.length] });
       },
+
+      setArabicFont: (arabicFont) => set({ arabicFont }),
 
       increaseFontSize: () =>
         set((state) => ({ fontSize: Math.min(54, state.fontSize + 2) })),
@@ -623,6 +629,7 @@ export const useQuranStore = create<QuranState>()(
         mode: state.mode,
         showTranslation: state.showTranslation,
         theme: state.theme,
+        arabicFont: state.arabicFont,
         fontSize: state.fontSize,
         reciterId: state.reciterId,
         translationId: state.translationId,

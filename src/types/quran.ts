@@ -1,5 +1,6 @@
 export type ReadingMode = "read" | "study" | "hifz";
 export type ThemeMode = "light" | "dark" | "sepia";
+export type ArabicFontId = "me-quran" | "amiri" | "hafs";
 export type LoopMode = "1x" | "3x" | "inf";
 export type PlaybackSpeed = 1 | 1.25 | 1.5;
 
