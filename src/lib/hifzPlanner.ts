@@ -1,4 +1,10 @@
 import { CHAPTERS, getChapterMeta, getSurahsForJuz, JUZS } from "@/data/quranMetadata";
+import {
+  countTotalMemorizedAyahs,
+  findNextUnmemorizedChunk,
+  getMemorizedAyahSet,
+  TOTAL_QURAN_AYAHS,
+} from "@/lib/ayahProgress";
 import type { HifzTarget, MemorizationStatus } from "@/types/quran";
 
 export type HifzDirection = "backward" | "forward";
@@ -18,6 +24,8 @@ export interface AdaptiveHifzPlan {
   stats: {
     memorizedCount: number;
     learningCount: number;
+    memorizedAyahsCount: number;
+    totalAyahsCount: number;
     pagesCount: number;
     percent: number;
   };
@@ -110,11 +118,12 @@ function formatCustomTarget(target: HifzTarget): { summary: string; detail: stri
 
 /**
  * Pure adaptive Sabaq / Sabqi / Manzil planner.
- * Dynamically recomputes all 3 daily slots whenever the user marks Surahs or Juzs
- * as Memorized ("memorized") or In Progress ("learning"), using dailyAyahTarget (default 3).
+ * Dynamically recomputes all 3 daily slots whenever the user marks Surahs, Juzs,
+ * or individual Ayahs as memorized, using dailyAyahTarget (default 3).
  */
 export function computeAdaptiveHifzPlan(params: {
   memorizedSurahs: Record<number, MemorizationStatus>;
+  memorizedAyahs?: Record<number, number[]>;
   recentMemorizedOrder: number[];
   direction: HifzDirection;
   manualSabaq: HifzTarget | null;
@@ -125,6 +134,7 @@ export function computeAdaptiveHifzPlan(params: {
 }): AdaptiveHifzPlan {
   const {
     memorizedSurahs,
+    memorizedAyahs = {},
     recentMemorizedOrder,
     direction,
     manualSabaq,
@@ -156,7 +166,7 @@ export function computeAdaptiveHifzPlan(params: {
 
   // 2. SABAQ (New Lesson):
   // Manual override if valid (not already fully memorized), else first "learning" surah,
-  // else next unmemorized surah in chosen direction, chunked by dailyGoal (default 3 Ayat/Tag).
+  // else next unmemorized surah in chosen direction — skipping already memorized ayahs!
   let sabaqPlan: AdaptiveSlotPlan;
   if (manualSabaq && memorizedSurahs[manualSabaq.surahId] !== "memorized") {
     const fmt = formatCustomTarget(manualSabaq);
@@ -176,18 +186,24 @@ export function computeAdaptiveHifzPlan(params: {
 
     if (chosenId) {
       const ch = getChapterMeta(chosenId);
-      const chunkEnd = Math.min(ch.versesCount, dailyGoal);
-      const countLabel = chunkEnd === 1 ? "1 Ayah" : `${chunkEnd} Ayat`;
+      const memSet = getMemorizedAyahSet(ch.id, memorizedSurahs, memorizedAyahs);
+      const chunk = findNextUnmemorizedChunk(ch.id, memSet, dailyGoal) ?? {
+        fromAyah: 1,
+        toAyah: Math.min(ch.versesCount, dailyGoal),
+        estimatedPage: ch.pages[0],
+      };
+      const count = Math.max(1, chunk.toAyah - chunk.fromAyah + 1);
+      const countLabel = count === 1 ? "1 Ayah" : `${count} Ayat`;
       const target: HifzTarget = {
         surahId: ch.id,
-        fromAyah: 1,
-        toAyah: chunkEnd,
-        page: ch.pages[0],
+        fromAyah: chunk.fromAyah,
+        toAyah: chunk.toAyah,
+        page: chunk.estimatedPage,
       };
       sabaqPlan = {
         target,
         summary: `${ch.id}. ${ch.nameSimple}`,
-        detail: `${formatAyahSpan(1, chunkEnd)} (${countLabel}) · S. ${ch.pages[0]}`,
+        detail: `${formatAyahSpan(chunk.fromAyah, chunk.toAyah)} (${countLabel}) · S. ${chunk.estimatedPage}`,
         surahIds: [ch.id],
         isAuto: true,
       };
@@ -316,7 +332,8 @@ export function computeAdaptiveHifzPlan(params: {
   }
 
   const pagesCount = memorizedPages.size;
-  const percent = Math.round((pagesCount / 604) * 100);
+  const memorizedAyahsCount = countTotalMemorizedAyahs(memorizedSurahs, memorizedAyahs);
+  const percent = Math.round((memorizedAyahsCount / TOTAL_QURAN_AYAHS) * 100);
 
   return {
     sabaq: sabaqPlan,
@@ -325,6 +342,8 @@ export function computeAdaptiveHifzPlan(params: {
     stats: {
       memorizedCount: memorizedIds.length,
       learningCount: learningIds.length,
+      memorizedAyahsCount,
+      totalAyahsCount: TOTAL_QURAN_AYAHS,
       pagesCount,
       percent,
     },

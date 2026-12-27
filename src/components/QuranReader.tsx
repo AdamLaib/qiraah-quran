@@ -315,6 +315,7 @@ export function QuranReader({
   );
 
   const memorizedSurahs = useQuranStore((s) => s.memorizedSurahs);
+  const memorizedAyahs = useQuranStore((s) => s.memorizedAyahs);
   const recentMemorizedOrder = useQuranStore((s) => s.recentMemorizedOrder);
   const hifzDirection = useQuranStore((s) => s.hifzDirection);
   const manualSabaq = useQuranStore((s) => s.manualSabaq);
@@ -329,6 +330,7 @@ export function QuranReader({
     if (mode !== "hifz") return null;
     const plan = computeAdaptiveHifzPlan({
       memorizedSurahs,
+      memorizedAyahs,
       recentMemorizedOrder,
       direction: hifzDirection,
       manualSabaq,
@@ -340,6 +342,7 @@ export function QuranReader({
   }, [
     mode,
     memorizedSurahs,
+    memorizedAyahs,
     recentMemorizedOrder,
     hifzDirection,
     manualSabaq,
@@ -844,7 +847,7 @@ export function QuranReader({
 
           <p className="mt-6 text-center text-[11px] text-[var(--text-subtle)]">
             {mode === "study" && showTranslation ? `${translationMeta.name} · ` : ""}
-            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.1.0
+            Hover/Tippen für Wort-Wurzel &amp; Menü · Qira&apos;ah v1.2.0
           </p>
         </footer>
       )}

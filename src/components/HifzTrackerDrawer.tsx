@@ -5,6 +5,7 @@ import {
   ArrowRight,
   ArrowUpRight,
   Check,
+  ChevronDown,
   Edit3,
   Minus,
   Plus,
@@ -13,6 +14,8 @@ import {
   X,
 } from "lucide-react";
 import { CHAPTERS, getChapterMeta, getSurahsForJuz, JUZS } from "@/data/quranMetadata";
+import { SurahAyahPicker } from "@/components/SurahAyahPicker";
+import { formatAyahRanges, getMemorizedAyahCount } from "@/lib/ayahProgress";
 import { triggerHapticTick } from "@/lib/haptics";
 import { computeAdaptiveHifzPlan } from "@/lib/hifzPlanner";
 import { getTodayIso, useQuranStore } from "@/store/useQuranStore";
@@ -68,6 +71,7 @@ function HifzTrackerSheet() {
   const hifzDirection = useQuranStore((s) => s.hifzDirection);
   const dailyAyahTarget = useQuranStore((s) => s.dailyAyahTarget);
   const memorizedSurahs = useQuranStore((s) => s.memorizedSurahs);
+  const memorizedAyahs = useQuranStore((s) => s.memorizedAyahs);
   const recentMemorizedOrder = useQuranStore((s) => s.recentMemorizedOrder);
   const manualSabaq = useQuranStore((s) => s.manualSabaq);
   const manualSabqi = useQuranStore((s) => s.manualSabqi);
@@ -91,6 +95,7 @@ function HifzTrackerSheet() {
   const [overviewView, setOverviewView] = useState<OverviewView>("surahs");
   const [filter, setFilter] = useState<StatusFilter>("all");
   const [surahSearch, setSurahSearch] = useState("");
+  const [expandedAyahSurahId, setExpandedAyahSurahId] = useState<number | null>(null);
   const [editingSlot, setEditingSlot] = useState<HifzSlotType | null>(null);
   const [draftTarget, setDraftTarget] = useState<HifzTarget | null>(null);
   const [inspectedSurahBySlot, setInspectedSurahBySlot] = useState<
@@ -132,6 +137,7 @@ function HifzTrackerSheet() {
     () =>
       computeAdaptiveHifzPlan({
         memorizedSurahs,
+        memorizedAyahs,
         recentMemorizedOrder,
         direction: hifzDirection,
         manualSabaq,
@@ -141,6 +147,7 @@ function HifzTrackerSheet() {
       }),
     [
       memorizedSurahs,
+      memorizedAyahs,
       recentMemorizedOrder,
       hifzDirection,
       manualSabaq,
@@ -370,7 +377,7 @@ function HifzTrackerSheet() {
         <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--border)] px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <div className="text-[10px] font-medium tracking-[0.12em] uppercase text-[var(--text-subtle)]">
-              Hifz Plan · v1.1.0
+              Hifz Plan · v1.2.0
             </div>
             <h2 className="truncate text-base font-semibold tracking-[-0.01em] text-[var(--text)]">
               Sabaq · Sabqi · Manzil
@@ -1069,8 +1076,8 @@ function HifzTrackerSheet() {
                     <div className="text-2xl font-semibold tracking-tight tabular-nums text-[var(--text)]">
                       {plan.stats.percent}%
                     </div>
-                    <div className="text-xs text-[var(--text-muted)]">
-                      {plan.stats.memorizedCount} / 114 Suren · {plan.stats.pagesCount} / 604 Seiten
+                    <div className="text-xs tabular-nums text-[var(--text-muted)]">
+                      {plan.stats.memorizedCount}/114 Suren · {plan.stats.memorizedAyahsCount.toLocaleString("de-DE")} / {plan.stats.totalAyahsCount.toLocaleString("de-DE")} Ayat
                     </div>
                   </div>
                   {plan.stats.learningCount > 0 && (
@@ -1168,7 +1175,7 @@ function HifzTrackerSheet() {
                   </div>
 
                   <p className="text-[11px] text-[var(--text-subtle)]">
-                    Tippe auf eine Surah: Offen → In Arbeit (wird dein Sabaq) → Auswendig.
+                    Tippe auf eine Surah für einzelne Ayat · Tippe auf den Kreis links für die ganze Surah.
                   </p>
 
                   <div className="divide-y divide-[var(--border)] overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface-elevated)]">
@@ -1179,57 +1186,112 @@ function HifzTrackerSheet() {
                     ) : (
                       filteredChapters.map((ch) => {
                         const status = memorizedSurahs[ch.id] ?? "none";
-                        return (
-                          <div
-                            key={ch.id}
-                            className="flex min-h-[54px] items-center justify-between gap-2 px-3.5 py-2 transition-colors hover:bg-[var(--highlight-bg)]"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => cycleSurahStatus(ch.id)}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                            >
-                              {statusBadge(status)}
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-baseline gap-1.5">
-                                  <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--text-subtle)]">
-                                    {ch.id}
-                                  </span>
-                                  <span className="truncate text-sm font-medium text-[var(--text)]">
-                                    {ch.nameSimple}
-                                  </span>
-                                </div>
-                                <div className="truncate text-[11px] text-[var(--text-subtle)]">
-                                  {status === "learning"
-                                    ? "In Arbeit · "
-                                    : status === "memorized"
-                                      ? "Auswendig · "
-                                      : ""}
-                                  {ch.versesCount} Ayahs · S. {ch.pages[0]}
-                                </div>
-                              </div>
-                            </button>
+                        const memCount = getMemorizedAyahCount(
+                          ch.id,
+                          memorizedSurahs,
+                          memorizedAyahs
+                        );
+                        const isPartial = memCount > 0 && memCount < ch.versesCount;
+                        const partialPct = isPartial
+                          ? Math.round((memCount / ch.versesCount) * 100)
+                          : 0;
+                        const partialRanges = isPartial
+                          ? formatAyahRanges(memorizedAyahs[ch.id] ?? [], 2)
+                          : "";
+                        const isExpanded = expandedAyahSurahId === ch.id;
 
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <span
-                                className="quran-arabic-compact text-base text-[var(--text-muted)]"
-                                lang="ar"
-                              >
-                                {ch.nameArabic}
-                              </span>
+                        return (
+                          <div key={ch.id} id={`memorized-surah-row-${ch.id}`}>
+                            <div className="relative flex min-h-[54px] items-center justify-between gap-2 px-3.5 py-2 transition-colors hover:bg-[var(--highlight-bg)]">
+                              {/* Left Circle: 1-tap whole-Surah status cycle */}
                               <button
+                                id={`surah-status-toggle-${ch.id}`}
                                 type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  triggerHapticTick(5);
+                                  cycleSurahStatus(ch.id);
+                                }}
+                                aria-label={`${ch.nameSimple} komplett umschalten`}
+                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full"
+                              >
+                                {statusBadge(status)}
+                              </button>
+
+                              {/* Surah Row Body: Tap to expand hidden smart Ayah Picker */}
+                              <button
+                                id={`surah-expand-btn-${ch.id}`}
+                                type="button"
+                                aria-expanded={isExpanded}
                                 onClick={() => {
+                                  triggerHapticTick(4);
+                                  setExpandedAyahSurahId((prev) =>
+                                    prev === ch.id ? null : ch.id
+                                  );
+                                }}
+                                className="flex min-w-0 flex-1 items-center justify-between gap-2 text-left"
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-baseline gap-1.5">
+                                    <span className="shrink-0 text-xs font-medium tabular-nums text-[var(--text-subtle)]">
+                                      {ch.id}
+                                    </span>
+                                    <span className="truncate text-sm font-medium text-[var(--text)]">
+                                      {ch.nameSimple}
+                                    </span>
+                                  </div>
+                                  <div className="truncate text-[11px] tabular-nums text-[var(--text-subtle)]">
+                                    {isPartial
+                                      ? `${memCount}/${ch.versesCount} Ayat (${partialRanges}) · S. ${ch.pages[0]}`
+                                      : status === "memorized"
+                                        ? `Auswendig · ${ch.versesCount} Ayat · S. ${ch.pages[0]}`
+                                        : status === "learning"
+                                          ? `In Arbeit · ${ch.versesCount} Ayat · S. ${ch.pages[0]}`
+                                          : `${ch.versesCount} Ayat · S. ${ch.pages[0]}`}
+                                  </div>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-2">
+                                  <span
+                                    className="quran-arabic-compact text-base text-[var(--text-muted)]"
+                                    lang="ar"
+                                  >
+                                    {ch.nameArabic}
+                                  </span>
+                                  <ChevronDown
+                                    className={`h-3.5 w-3.5 text-[var(--text-subtle)] transition-transform duration-150 ${
+                                      isExpanded ? "rotate-180 text-[var(--text)]" : ""
+                                    }`}
+                                  />
+                                </div>
+                              </button>
+
+                              {/* Whisper-thin hairline progress bar for partially memorized Surahs */}
+                              {isPartial && !isExpanded && (
+                                <div
+                                  aria-hidden="true"
+                                  className="pointer-events-none absolute right-3.5 bottom-0 left-3.5 h-[2px] overflow-hidden rounded-full bg-[var(--surface)]"
+                                >
+                                  <div
+                                    className="h-full rounded-full bg-[var(--accent)] opacity-70"
+                                    style={{ width: `${partialPct}%` }}
+                                  />
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Hidden-by-default Smart Per-Ayah Picker (expands cleanly on tap) */}
+                            {isExpanded && (
+                              <SurahAyahPicker
+                                surahId={ch.id}
+                                onOpenInHifz={(sId, startAyah) => {
+                                  const targetCh = getChapterMeta(sId);
                                   setMode("hifz");
-                                  navigateTo(ch.id, 1, ch.pages[0]);
+                                  navigateTo(sId, startAyah, targetCh.pages[0]);
                                   setOpen(false);
                                 }}
-                                aria-label={`${ch.nameSimple} im Hifz öffnen`}
-                                className="flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-subtle)] transition-colors hover:bg-[var(--surface)] hover:text-[var(--text)]"
-                              >
-                                <ArrowUpRight className="h-4 w-4" />
-                              </button>
-                            </div>
+                              />
+                            )}
                           </div>
                         );
                       })

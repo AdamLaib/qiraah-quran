@@ -3,6 +3,7 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { CHAPTERS, getChapterMeta, getSurahsForJuz } from "@/data/quranMetadata";
+import { getMemorizedAyahSet } from "@/lib/ayahProgress";
 import { computeAdaptiveHifzPlan, type HifzDirection } from "@/lib/hifzPlanner";
 import type {
   ArabicFontId,
@@ -52,6 +53,7 @@ interface QuranState {
   hifzDirection: HifzDirection;
   dailyAyahTarget: number; // configurable daily Sabaq target (default 3, range 1..30)
   memorizedSurahs: Record<number, MemorizationStatus>;
+  memorizedAyahs: Record<number, number[]>; // partial per-Surah sorted 1-based memorized ayahs
   recentMemorizedOrder: number[];
   manualSabaq: HifzTarget | null;
   manualSabqi: HifzTarget | null;
@@ -105,6 +107,14 @@ interface QuranState {
   setDailyAyahTarget: (count: number) => void;
   setSurahStatus: (surahId: number, status: MemorizationStatus) => void;
   cycleSurahStatus: (surahId: number) => void;
+  toggleMemorizedAyah: (surahId: number, ayahNumber: number) => void;
+  setMemorizedAyahUpTo: (surahId: number, upToAyah: number) => void;
+  setMemorizedAyahRange: (
+    surahId: number,
+    fromAyah: number,
+    toAyah: number,
+    memorized: boolean
+  ) => void;
   markJuzMemorized: (juzNumber: number, memorized: boolean) => void;
   setHifzSlotOverride: (slot: HifzSlotType, target: HifzTarget | null) => void;
   toggleDailySlot: (slot: HifzSlotType) => void;
@@ -171,6 +181,7 @@ export const useQuranStore = create<QuranState>()(
       memorizedSurahs: {
         1: "memorized",
       },
+      memorizedAyahs: {},
       recentMemorizedOrder: [1],
       manualSabaq: null,
       manualSabqi: null,
@@ -342,13 +353,16 @@ export const useQuranStore = create<QuranState>()(
       setSurahStatus: (surahId, status) =>
         set((state) => {
           const next = { ...state.memorizedSurahs };
+          const nextAyahs = { ...state.memorizedAyahs };
           let nextRecent = state.recentMemorizedOrder.filter((id) => id !== surahId);
           let nextManualSabaq = state.manualSabaq;
 
           if (status === "none") {
             delete next[surahId];
+            delete nextAyahs[surahId];
           } else if (status === "memorized") {
             next[surahId] = "memorized";
+            delete nextAyahs[surahId];
             nextRecent = [surahId, ...nextRecent].slice(0, 114);
             // If user just finished their manually set Sabaq, clear override so Sabaq advances cleanly
             if (nextManualSabaq?.surahId === surahId) {
@@ -360,6 +374,7 @@ export const useQuranStore = create<QuranState>()(
 
           return {
             memorizedSurahs: next,
+            memorizedAyahs: nextAyahs,
             recentMemorizedOrder: nextRecent,
             manualSabaq: nextManualSabaq,
           };
@@ -372,9 +387,128 @@ export const useQuranStore = create<QuranState>()(
         get().setSurahStatus(surahId, nextStatus);
       },
 
+      toggleMemorizedAyah: (surahId, ayahNumber) =>
+        set((state) => {
+          const ch = getChapterMeta(surahId);
+          if (ayahNumber < 1 || ayahNumber > ch.versesCount) return {};
+          const setAyahs = getMemorizedAyahSet(
+            surahId,
+            state.memorizedSurahs,
+            state.memorizedAyahs
+          );
+          if (setAyahs.has(ayahNumber)) {
+            setAyahs.delete(ayahNumber);
+          } else {
+            setAyahs.add(ayahNumber);
+          }
+
+          const nextSurahs = { ...state.memorizedSurahs };
+          const nextAyahs = { ...state.memorizedAyahs };
+          let nextRecent = state.recentMemorizedOrder.filter((id) => id !== surahId);
+          let nextManualSabaq = state.manualSabaq;
+
+          if (setAyahs.size === 0) {
+            delete nextSurahs[surahId];
+            delete nextAyahs[surahId];
+          } else if (setAyahs.size >= ch.versesCount) {
+            nextSurahs[surahId] = "memorized";
+            delete nextAyahs[surahId];
+            nextRecent = [surahId, ...nextRecent].slice(0, 114);
+            if (nextManualSabaq?.surahId === surahId) nextManualSabaq = null;
+          } else {
+            nextSurahs[surahId] = "learning";
+            nextAyahs[surahId] = Array.from(setAyahs).sort((a, b) => a - b);
+            // Let adaptive Sabaq pick up cleanly from the next unmemorized ayah
+            if (nextManualSabaq?.surahId === surahId) nextManualSabaq = null;
+          }
+
+          return {
+            memorizedSurahs: nextSurahs,
+            memorizedAyahs: nextAyahs,
+            recentMemorizedOrder: nextRecent,
+            manualSabaq: nextManualSabaq,
+          };
+        }),
+
+      setMemorizedAyahUpTo: (surahId, upToAyah) =>
+        set((state) => {
+          const ch = getChapterMeta(surahId);
+          const clamped = Math.max(0, Math.min(ch.versesCount, Math.round(upToAyah)));
+          const nextSurahs = { ...state.memorizedSurahs };
+          const nextAyahs = { ...state.memorizedAyahs };
+          let nextRecent = state.recentMemorizedOrder.filter((id) => id !== surahId);
+          let nextManualSabaq = state.manualSabaq;
+
+          if (clamped === 0) {
+            delete nextSurahs[surahId];
+            delete nextAyahs[surahId];
+          } else if (clamped >= ch.versesCount) {
+            nextSurahs[surahId] = "memorized";
+            delete nextAyahs[surahId];
+            nextRecent = [surahId, ...nextRecent].slice(0, 114);
+            if (nextManualSabaq?.surahId === surahId) nextManualSabaq = null;
+          } else {
+            const list: number[] = [];
+            for (let i = 1; i <= clamped; i++) list.push(i);
+            nextSurahs[surahId] = "learning";
+            nextAyahs[surahId] = list;
+            if (nextManualSabaq?.surahId === surahId) nextManualSabaq = null;
+          }
+
+          return {
+            memorizedSurahs: nextSurahs,
+            memorizedAyahs: nextAyahs,
+            recentMemorizedOrder: nextRecent,
+            manualSabaq: nextManualSabaq,
+          };
+        }),
+
+      setMemorizedAyahRange: (surahId, fromAyah, toAyah, memorized) =>
+        set((state) => {
+          const ch = getChapterMeta(surahId);
+          const start = Math.max(1, Math.min(ch.versesCount, Math.min(fromAyah, toAyah)));
+          const end = Math.max(1, Math.min(ch.versesCount, Math.max(fromAyah, toAyah)));
+          const setAyahs = getMemorizedAyahSet(
+            surahId,
+            state.memorizedSurahs,
+            state.memorizedAyahs
+          );
+          for (let i = start; i <= end; i++) {
+            if (memorized) setAyahs.add(i);
+            else setAyahs.delete(i);
+          }
+
+          const nextSurahs = { ...state.memorizedSurahs };
+          const nextAyahs = { ...state.memorizedAyahs };
+          let nextRecent = state.recentMemorizedOrder.filter((id) => id !== surahId);
+          let nextManualSabaq = state.manualSabaq;
+
+          if (setAyahs.size === 0) {
+            delete nextSurahs[surahId];
+            delete nextAyahs[surahId];
+          } else if (setAyahs.size >= ch.versesCount) {
+            nextSurahs[surahId] = "memorized";
+            delete nextAyahs[surahId];
+            nextRecent = [surahId, ...nextRecent].slice(0, 114);
+            if (nextManualSabaq?.surahId === surahId) nextManualSabaq = null;
+          } else {
+            nextSurahs[surahId] = "learning";
+            nextAyahs[surahId] = Array.from(setAyahs).sort((a, b) => a - b);
+            if (nextManualSabaq?.surahId === surahId) nextManualSabaq = null;
+          }
+
+          return {
+            memorizedSurahs: nextSurahs,
+            memorizedAyahs: nextAyahs,
+            recentMemorizedOrder: nextRecent,
+            manualSabaq: nextManualSabaq,
+          };
+        }),
+
       markJuzMemorized: (juzNumber, memorized) =>
         set((state) => {
           const next = { ...state.memorizedSurahs };
+          const nextAyahs = { ...state.memorizedAyahs };
           const ids = getSurahsForJuz(juzNumber);
           const idSet = new Set(ids);
           let nextRecent = state.recentMemorizedOrder.filter((id) => !idSet.has(id));
@@ -383,6 +517,7 @@ export const useQuranStore = create<QuranState>()(
           if (memorized) {
             for (const id of ids) {
               next[id] = "memorized";
+              delete nextAyahs[id];
             }
             // Prepend newly marked Juz surahs so Sabqi reflects the newly marked Juz
             const orderedBatch =
@@ -394,11 +529,13 @@ export const useQuranStore = create<QuranState>()(
           } else {
             for (const id of ids) {
               delete next[id];
+              delete nextAyahs[id];
             }
           }
 
           return {
             memorizedSurahs: next,
+            memorizedAyahs: nextAyahs,
             recentMemorizedOrder: nextRecent,
             manualSabaq: nextManualSabaq,
           };
@@ -444,6 +581,7 @@ export const useQuranStore = create<QuranState>()(
           if (slot === "sabaq" && nextVal) {
             const plan = computeAdaptiveHifzPlan({
               memorizedSurahs: state.memorizedSurahs,
+              memorizedAyahs: state.memorizedAyahs,
               recentMemorizedOrder: state.recentMemorizedOrder,
               direction: state.hifzDirection,
               manualSabaq: state.manualSabaq,
@@ -504,6 +642,7 @@ export const useQuranStore = create<QuranState>()(
         set((state) => {
           const plan = computeAdaptiveHifzPlan({
             memorizedSurahs: state.memorizedSurahs,
+            memorizedAyahs: state.memorizedAyahs,
             recentMemorizedOrder: state.recentMemorizedOrder,
             direction: state.hifzDirection,
             manualSabaq: state.manualSabaq,
@@ -516,42 +655,36 @@ export const useQuranStore = create<QuranState>()(
 
           const ch = getChapterMeta(curTarget.surahId);
           const nextMemorized = { ...state.memorizedSurahs };
+          const nextAyahs = { ...state.memorizedAyahs };
           let nextRecent = [...state.recentMemorizedOrder];
           let nextManualSabaq: HifzTarget | null = null;
 
-          if (curTarget.toAyah < ch.versesCount) {
-            // Advance by the user's configurable dailyAyahTarget within the same Surah
-            const step = Math.max(1, Math.min(30, state.dailyAyahTarget ?? 3));
-            const nextFrom = curTarget.toAyah + 1;
-            const nextTo = Math.min(ch.versesCount, nextFrom + step - 1);
-            const [startPage, endPage] = ch.pages;
-            const estimatedPage = Math.min(
-              endPage,
-              Math.max(
-                startPage,
-                startPage +
-                  Math.floor(
-                    ((nextFrom - 1) / Math.max(1, ch.versesCount)) *
-                      (endPage - startPage + 1)
-                  )
-              )
-            );
-            nextMemorized[ch.id] = "learning";
-            nextManualSabaq = {
-              surahId: ch.id,
-              fromAyah: nextFrom,
-              toAyah: nextTo,
-              page: estimatedPage,
-            };
-          } else {
+          // Record completed Sabaq ayahs into memorizedAyahs
+          const updatedSet = getMemorizedAyahSet(
+            ch.id,
+            state.memorizedSurahs,
+            state.memorizedAyahs
+          );
+          for (let a = curTarget.fromAyah; a <= curTarget.toAyah; a++) {
+            if (a >= 1 && a <= ch.versesCount) updatedSet.add(a);
+          }
+
+          if (updatedSet.size >= ch.versesCount) {
             // Completed the whole Surah -> mark memorized & push to Sabqi recent stack!
             nextMemorized[ch.id] = "memorized";
+            delete nextAyahs[ch.id];
             nextRecent = [ch.id, ...nextRecent.filter((id) => id !== ch.id)].slice(0, 114);
+            nextManualSabaq = null;
+          } else {
+            // Save partial memorized ayahs and let adaptive Sabaq pick the next unmemorized chunk!
+            nextMemorized[ch.id] = "learning";
+            nextAyahs[ch.id] = Array.from(updatedSet).sort((a, b) => a - b);
             nextManualSabaq = null;
           }
 
           return {
             memorizedSurahs: nextMemorized,
+            memorizedAyahs: nextAyahs,
             recentMemorizedOrder: nextRecent,
             manualSabaq: nextManualSabaq,
             // Also keep Sabqi adaptive so the finished Surah appears in Sabqi right away
@@ -563,6 +696,10 @@ export const useQuranStore = create<QuranState>()(
                 state.dailyHifz.date === getTodayIso() ? state.dailyHifz.sabqiDone : false,
               manzilDone:
                 state.dailyHifz.date === getTodayIso() ? state.dailyHifz.manzilDone : false,
+              checkedSurahs:
+                state.dailyHifz.date === getTodayIso()
+                  ? state.dailyHifz.checkedSurahs ?? {}
+                  : {},
             },
           };
         }),
@@ -688,6 +825,7 @@ export const useQuranStore = create<QuranState>()(
         hifzDirection: state.hifzDirection,
         dailyAyahTarget: state.dailyAyahTarget,
         memorizedSurahs: state.memorizedSurahs,
+        memorizedAyahs: state.memorizedAyahs,
         recentMemorizedOrder: state.recentMemorizedOrder,
         manualSabaq: state.manualSabaq,
         manualSabqi: state.manualSabqi,
